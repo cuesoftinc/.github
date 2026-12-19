@@ -1,0 +1,10 @@
+on: push
+jobs:
+  guard:
+    uses: cuesoftinc/.github/.github/workflows/release-guard.yml@noop
+    with: {ci-checks: build}
+  deploy:
+    needs: guard
+    runs-on: ubuntu-latest
+    environment: Production
+    steps: [{run: echo}]

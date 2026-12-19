@@ -1,0 +1,7 @@
+on: pull_request
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    environment: Preview
+    steps:
+      - run: echo test

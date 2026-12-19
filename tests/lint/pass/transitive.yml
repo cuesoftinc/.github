@@ -1,0 +1,25 @@
+on:
+  push:
+    tags: ['v*']
+permissions:
+  id-token: write
+jobs:
+  guard:
+    uses: cuesoftinc/.github/.github/workflows/release-guard.yml@main
+    permissions:
+      checks: read
+      contents: read
+    with:
+      ci-checks: build
+  build:
+    needs: guard
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    steps:
+      - run: make
+  publish:
+    needs: [guard, build]
+    if: ${{ always() && needs.guard.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm publish

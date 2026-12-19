@@ -1,0 +1,6 @@
+on: {release: {types: [released]}}
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: Production
+    steps: [{run: echo}]

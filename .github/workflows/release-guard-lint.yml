@@ -1,0 +1,32 @@
+# Reusable check: fails the build when a job in the calling repository deploys
+# or publishes without waiting for the release guard. Usage: docs/release-guard.md
+name: release guard lint
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: release guard lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: cuesoftinc/.github
+          ref: main
+          path: .release-guard
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Every deploying job waits for the release guard
+        run: |
+          python -m pip install --quiet --disable-pip-version-check pyyaml
+          python .release-guard/scripts/release_guard_lint.py .github/workflows

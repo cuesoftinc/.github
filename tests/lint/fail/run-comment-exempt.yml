@@ -1,0 +1,9 @@
+on: push
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: Production
+    steps:
+      - run: |
+          # release-guard: exempt not really
+          echo deploy
