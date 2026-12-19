@@ -1,0 +1,5 @@
+on: push
+jobs:
+  deploy:
+    uses: someorg/deploy/.github/workflows/deploy.yml@v1
+    secrets: inherit

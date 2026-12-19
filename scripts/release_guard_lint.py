@@ -30,8 +30,8 @@ SHIP = re.compile(
     r"|actions/deploy-pages|deploy-cloudrun|action-hosting-deploy|upload-google-play|docker push|docker buildx build\b.*--push|gh release create"
 )
 STATUS_FN = re.compile(r"\b(always|failure|cancelled)\s*\(")
-EXEMPT = re.compile(r"^\s*#\s*release-guard:\s*exempt\s+\S", re.M)
-EXEMPT_JOB = re.compile(r"^\s*#\s*release-guard:\s*exempt-job\s+(\S+)\s+\S", re.M)
+EXEMPT = re.compile(r"^#\s*release-guard:\s*exempt\s+\S", re.M)  # top-level comment only
+EXEMPT_JOB = re.compile(r"^ {0,2}#\s*release-guard:\s*exempt-job\s+(\S+)\s+\S", re.M)  # top or jobs level
 
 
 def grants_oidc(perms):
@@ -61,7 +61,8 @@ def deploys(job, workflow_perms):
         if uses.startswith("docker/build-push-action") and push not in ("", "false"):
             return "pushes an image with docker/build-push-action"
     text = re.sub(r"[ \t]+", " ", re.sub(r"\\\s*\n\s*", " ", yaml.safe_dump(job.get("steps") or [], width=10**6, default_style="|")))
-    text += " " + str(job.get("uses", ""))
+    if job.get("uses") and job.get("secrets"):
+        return f"calls {job['uses']} with secrets"
     match = SHIP.search(text)
     return f"runs '{match.group(0)}'" if match else None
 

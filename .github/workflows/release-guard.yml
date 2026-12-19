@@ -116,8 +116,8 @@ jobs:
                 *CHANGELOG.md) ;;
                 *.json)  # same document once version fields are removed
                   norm='del(.version) | if .packages then .packages[""] |= del(.version) else . end'
-                  a=$(raw "$file" "$parent") && a=$(jq -S "$norm" <<<"$a")
-                  b=$(raw "$file" "$SHA") && b=$(jq -S "$norm" <<<"$b")
+                  a=$(raw "$file" "$parent") || exit 1; a=$(jq -S "$norm" <<<"$a") || exit 1
+                  b=$(raw "$file" "$SHA") || exit 1; b=$(jq -S "$norm" <<<"$b") || exit 1
                   [ "$a" = "$b" ] || bad+="non-version change in $file"$'\n' ;;
                 *)
                   [ -n "$patch_b64" ] || { bad+="no diff text for $file"$'\n'; continue; }
