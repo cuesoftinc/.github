@@ -6,7 +6,7 @@ Production must only ship what CI and staging have already proved. Branch protec
 
 [`release-guard.yml`](../.github/workflows/release-guard.yml) is a reusable workflow. Before any deploying job runs, it:
 
-1. Reads the commit being shipped. If that commit skips CI (`[skip ci]`) it must be a single-parent release commit that changes only `release-files`: free text in `notes-files` (default `CHANGELOG.md`), version fields in JSON files, and version lines in other files (for example `pubspec.yaml`); CI is then read on its parent.
+1. Reads the commit being shipped. If that commit skips CI (`[skip ci]`) it must be a single-parent release commit that changes only `release-files`: free text in `notes-files` (default `CHANGELOG.md`), version fields in JSON files, and top-level `version` lines in other files (for example `pubspec.yaml`; an indented dependency version is refused); CI is then read on its parent.
 2. Waits until every check in `ci-checks` has succeeded on that commit (names in `skippable-checks` may also be skipped, for the tested-tree skip). Any other conclusion refuses the release at once.
    A name that appears on several check runs must pass on all of them.
 3. Waits until every check in `staging-checks` has succeeded, on the released commit (`staging-on: released`, App Hosting auto-rollouts) or on the tested commit (`staging-on: tested`, push-triggered staging workflows).
