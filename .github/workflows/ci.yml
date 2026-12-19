@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: release guard · verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install tools
+        run: |
+          python -m pip install --quiet --disable-pip-version-check pyyaml
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
+      - name: Workflows are valid
+        run: ./actionlint -color
+      - name: Guard script parses
+        run: |
+          python -c "import yaml; print(yaml.safe_load(open('.github/workflows/release-guard.yml'))['jobs']['guard']['steps'][0]['run'])" > guard.sh
+          bash -n guard.sh
+      - name: Lint catches every fixture
+        run: tests/lint/run.sh
+      - name: This repository's own workflows pass the lint
+        run: python scripts/release_guard_lint.py .github/workflows

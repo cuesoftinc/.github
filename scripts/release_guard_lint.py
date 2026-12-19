@@ -11,8 +11,10 @@ through other jobs. A deploying job whose `if:` uses always(), failure() or
 cancelled() would run even when the guard fails, so it must need the guard
 directly and test needs.<guard>.result == 'success'.
 
-A workflow that ships nothing to any environment can opt out with a line:
+The guard must be called at @main. A workflow, or one job in it, that
+deploys nothing can opt out with a comment line:
   # release-guard: exempt <reason>
+  # release-guard: exempt-job <job-id> <reason>
 """
 import pathlib
 import re
@@ -20,15 +22,20 @@ import sys
 
 import yaml
 
-GUARD = "cuesoftinc/.github/.github/workflows/release-guard.yml@"
+GUARD = "cuesoftinc/.github/.github/workflows/release-guard.yml@main"
 SHIP = re.compile(
     r"apphosting:rollouts:create|gcloud run (deploy|services (update|replace))|gcloud run jobs (deploy|update|replace)"
-    r"|gcloud functions deploy|firebase deploy|npm publish|pnpm publish|yarn publish|msstore publish|snapcraft upload"
+    r"|gcloud functions deploy|firebase(-tools)?(@\S+)?[^\n]*?\sdeploy\b(?![-.])|npm publish|pnpm publish|yarn publish|msstore publish|snapcraft upload"
     r"|electron-builder\b.*--publish|fastlane|altool --upload|pulumi up|pulumi/actions"
-    r"|actions/deploy-pages|deploy-cloudrun|action-hosting-deploy|upload-google-play|docker push|gh release create"
+    r"|actions/deploy-pages|deploy-cloudrun|action-hosting-deploy|upload-google-play|docker push|docker buildx build\b.*--push|gh release create"
 )
 STATUS_FN = re.compile(r"\b(always|failure|cancelled)\s*\(")
-EXEMPT = re.compile(r"^#\s*release-guard:\s*exempt\s+\S", re.M)
+EXEMPT = re.compile(r"^\s*#\s*release-guard:\s*exempt\s+\S", re.M)
+EXEMPT_JOB = re.compile(r"^\s*#\s*release-guard:\s*exempt-job\s+(\S+)\s+\S", re.M)
+
+
+def grants_oidc(perms):
+    return perms == "write-all" or (isinstance(perms, dict) and perms.get("id-token") == "write")
 
 
 def triggers(doc):
@@ -43,13 +50,18 @@ def needs_of(job):
     return [needs] if isinstance(needs, str) else list(needs)
 
 
-def deploys(job):
+def deploys(job, workflow_perms):
     if job.get("environment"):
         return "declares an environment"
-    perms = job.get("permissions")
-    if isinstance(perms, dict) and perms.get("id-token") == "write":
+    if grants_oidc(job.get("permissions", workflow_perms)):
         return "requests an OIDC token"
-    text = yaml.safe_dump(job.get("steps") or [], width=10**6) + str(job.get("uses", ""))
+    for step in job.get("steps") or []:
+        uses = str(step.get("uses", ""))
+        push = str((step.get("with") or {}).get("push", "")).strip().lower()
+        if uses.startswith("docker/build-push-action") and push not in ("", "false"):
+            return "pushes an image with docker/build-push-action"
+    text = re.sub(r"[ \t]+", " ", re.sub(r"\\\s*\n\s*", " ", yaml.safe_dump(job.get("steps") or [], width=10**6, default_style="|")))
+    text += " " + str(job.get("uses", ""))
     match = SHIP.search(text)
     return f"runs '{match.group(0)}'" if match else None
 
@@ -62,18 +74,21 @@ def check(path):
     if triggers(doc) <= {"pull_request", "pull_request_target", "merge_group"}:
         return []
     jobs = doc.get("jobs") or {}
-    guards = {n for n, j in jobs.items() if str(j.get("uses", "")).startswith(GUARD)}
-    deploying = {n: r for n, j in jobs.items() if n not in guards and (r := deploys(j))}
+    exempt = set(EXEMPT_JOB.findall(text))
+    uses = {n: str(j.get("uses", "")) for n, j in jobs.items()}
+    guards = {n for n, u in uses.items() if u == GUARD}
+    problems = [f"{path}: job '{n}' calls the release guard at '{u.split('@', 1)[1]}'; call it at @main"
+                for n, u in uses.items() if u.startswith(GUARD.split("@")[0] + "@") and u != GUARD]
+    perms = doc.get("permissions")
+    deploying = {n: r for n, j in jobs.items() if n not in guards and n not in exempt and (r := deploys(j, perms))}
     if not deploying:
-        return []
+        return problems
     if not guards:
-        first = next(iter(deploying.items()))
-        return [f"{path}: job '{first[0]}' {first[1]}, but no job calls {GUARD}<ref>"]
+        return problems + [f"{path}: job '{n}' {r}, but no job calls {GUARD}" for n, r in deploying.items()]
 
     def reaches(name, seen=()):
         return name in guards or any(reaches(n, seen + (name,)) for n in needs_of(jobs.get(name, {})) if n not in seen)
 
-    problems = []
     for name, reason in deploying.items():
         job = jobs[name]
         if not reaches(name):
@@ -82,7 +97,8 @@ def check(path):
         cond = str(job.get("if", ""))
         if STATUS_FN.search(cond):
             direct = [g for g in guards if g in needs_of(job)]
-            if not any(re.search(rf"needs\.{re.escape(g)}\.result\s*==\s*'success'", cond) for g in direct):
+            guarded = any(re.search(rf"needs\.{re.escape(g)}\.result\s*==\s*'success'", cond) for g in direct)
+            if not guarded or "||" in cond:
                 problems.append(f"{path}: job '{name}' runs on if: {cond!r}, which bypasses a failed guard; "
                                 f"need the guard directly and add needs.<guard>.result == 'success'")
     return problems

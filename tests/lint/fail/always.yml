@@ -1,0 +1,15 @@
+on: push
+jobs:
+  guard:
+    uses: cuesoftinc/.github/.github/workflows/release-guard.yml@main
+    permissions:
+      checks: read
+      contents: read
+    with:
+      ci-checks: build
+  deploy:
+    needs: guard
+    if: always()
+    runs-on: ubuntu-latest
+    environment: Production
+    steps: [{run: echo}]

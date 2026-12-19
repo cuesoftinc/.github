@@ -1,0 +1,15 @@
+on: workflow_dispatch
+jobs:
+  guard:
+    uses: cuesoftinc/.github/.github/workflows/release-guard.yml@main
+    permissions:
+      checks: read
+      contents: read
+    with:
+      ci-checks: build
+  deploy:
+    needs: guard
+    if: ${{ always() && needs.guard.result == 'success' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    environment: Production
+    steps: [{run: echo}]

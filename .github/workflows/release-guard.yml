@@ -48,6 +48,10 @@ on:
         required: false
         type: number
         default: 45
+    outputs:
+      sha:
+        description: The commit the guard verified. Deploy jobs must build or check out exactly this commit.
+        value: ${{ jobs.guard.outputs.sha }}
 
 permissions:
   checks: read
@@ -58,8 +62,11 @@ jobs:
     name: guard · tested commit
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      sha: ${{ steps.guard.outputs.sha }}
     steps:
       - name: Require green CI and staging on the released commit
+        id: guard
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -86,27 +93,39 @@ jobs:
           ci_sha="$SHA"
           commit=$(gh api "repos/$REPO/commits/$SHA")
           message=$(jq -r '.commit.message' <<<"$commit")
+          echo "sha=$SHA" >> "${GITHUB_OUTPUT:-/dev/null}"
           if grep -qiE '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]' <<<"$message"; then
             parents=$(jq -r '.parents | length' <<<"$commit")
             [ "$parents" -eq 1 ] || { echo "::error::release guard: $SHA skips CI and is not a single-parent release commit"; exit 1; }
             read -r -a allowed <<<"${RELEASE_FILES:-CHANGELOG.md package.json package-lock.json}"
             parent=$(jq -r '.parents[0].sha' <<<"$commit")
-            raw() { gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$1?ref=$2" 2>/dev/null || echo '{}'; }
+            raw() {  # file ref -> contents, null when absent; any other error stops the guard
+              local out err
+              err=$(mktemp)
+              if out=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$1?ref=$2" 2>"$err"); then printf '%s' "$out"
+              elif grep -q 'HTTP 404' "$err"; then echo null
+              else echo "::error::release guard: could not read $1 at $2: $(cat "$err")" >&2; return 1; fi
+            }
             bad=""
-            while IFS=$'\t' read -r file patch_b64; do
+            files=$(gh api --paginate "repos/$REPO/commits/$SHA" --jq '.files[] | [.filename, .status, (.patch // "" | @base64)] | @tsv')
+            [ -n "$files" ] || { echo "::error::release guard: $SHA skips CI but lists no changed files"; exit 1; }
+            while IFS=$'\t' read -r file fstatus patch_b64; do
               if ! printf '%s\n' "${allowed[@]}" | grep -qxF "$file"; then bad+="file $file"$'\n'; continue; fi
+              case "$fstatus" in modified|added) ;; *) bad+="$fstatus $file"$'\n'; continue ;; esac
               case "$file" in
                 *CHANGELOG.md) ;;
                 *.json)  # same document once version fields are removed
                   norm='del(.version) | if .packages then .packages[""] |= del(.version) else . end'
-                  a=$(raw "$file" "$parent" | jq -S "$norm") b=$(raw "$file" "$SHA" | jq -S "$norm")
+                  a=$(raw "$file" "$parent") && a=$(jq -S "$norm" <<<"$a")
+                  b=$(raw "$file" "$SHA") && b=$(jq -S "$norm" <<<"$b")
                   [ "$a" = "$b" ] || bad+="non-version change in $file"$'\n' ;;
                 *)
+                  [ -n "$patch_b64" ] || { bad+="no diff text for $file"$'\n'; continue; }
                   extra=$(base64 -d <<<"$patch_b64" | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' \
                     | grep -vE '^[+-][[:space:]]*("version"[[:space:]]*:|version[[:space:]]*[:=])' || true)
                   [ -z "$extra" ] || bad+="non-version line in $file"$'\n' ;;
               esac
-            done < <(jq -r '.files[] | [.filename, ((.patch // "") | @base64)] | @tsv' <<<"$commit")
+            done <<<"$files"
             if [ -n "$bad" ]; then
               echo "::error::release guard: $SHA skips CI but changes more than version files:"; echo "$bad"; exit 1
             fi
@@ -115,14 +134,16 @@ jobs:
           fi
 
           deadline=$(( $(date +%s) + ${WAIT_MINUTES:-45} * 60 ))
-          state() {  # name runs -> success|failed:<c>|pending:<s>
-            local ok=success
+          state() {  # name runs -> success|failed:<c>|pending:<s>; every run with that name must pass
+            local ok=success seen=0 result=success status conclusion
             printf '%s\n' "${skippable[@]}" | grep -qxF "$1" && ok="success skipped"
-            printf '%s\n' "$2" | awk -F'\t' -v n="$1" '$1 == n {print; exit}' | {
-              IFS=$'\t' read -r _ status conclusion || { echo "pending:not started"; return; }
-              if [ "$status" != completed ]; then echo "pending:$status"
-              elif [[ " $ok " == *" $conclusion "* ]]; then echo success
-              else echo "failed:$conclusion"; fi; }
+            while IFS=$'\t' read -r status conclusion; do
+              seen=1
+              if [ "$status" != completed ]; then result="pending:$status"
+              elif [[ " $ok " != *" $conclusion "* ]]; then echo "failed:$conclusion"; return; fi
+            done < <(printf '%s\n' "$2" | awk -F'\t' -v n="$1" '$1 == n {print $2 "\t" $3}')
+            [ "$seen" = 1 ] || result="pending:not started"
+            echo "$result"
           }
           runs_for() { gh api --paginate "repos/$REPO/commits/$1/check-runs?filter=latest&per_page=100" \
             --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv'; }
