@@ -83,13 +83,14 @@ jobs:
           set -euo pipefail
           # Retry transient API errors (dropped streams, 5xx, rate limits); other 4xx or a final failure still stops the guard.
           gh() {
-            local i err rc; err=$(mktemp)
+            # Output is kept only from the attempt that succeeds, so a dropped stream cannot leave a partial body.
+            local i rc=1 out err; out=$(mktemp); err=$(mktemp)
             for i in 1 2 3 4; do
-              if command gh "$@" 2>"$err"; then return 0; else rc=$?; fi
-              grep -qE 'HTTP 4[0-9][0-9]' "$err" && ! grep -qE 'HTTP (403|429)' "$err" && { cat "$err" >&2; return "$rc"; }
-              [ "$i" -lt 4 ] && sleep $((i * 5))
+              if command gh "$@" >"$out" 2>"$err"; then cat "$out"; rm -f "$out" "$err"; return 0; else rc=$?; fi
+              grep -qE 'HTTP 4[0-9][0-9]' "$err" && ! grep -qE 'HTTP (403|429)' "$err" && break
+              [ "$i" -lt 4 ] && sleep $((i * ${GH_RETRY_SECONDS:-5}))
             done
-            cat "$err" >&2; return "$rc"
+            cat "$err" >&2; rm -f "$out" "$err"; return "$rc"
           }
 
           list() { printf '%s\n' "$1" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' || true; }
@@ -112,7 +113,7 @@ jobs:
             raw() {  # file ref -> contents, null when absent; any other error stops the guard
               local out err
               err=$(mktemp)
-              if out=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$1?ref=$2" 2>"$err"); then printf '%s' "$out"
+              if out=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$1?ref=$2" 2>"$err"); then rm -f "$err"; printf '%s' "$out"
               elif grep -q 'HTTP 404' "$err"; then echo null
               else echo "::error::release guard: could not read $1 at $2: $(cat "$err")" >&2; return 1; fi
             }
@@ -125,7 +126,7 @@ jobs:
               case "$file" in
                 *CHANGELOG.md) ;;
                 *.json)  # same document once version fields are removed
-                  norm='del(.version) | if .packages then .packages[""] |= del(.version) else . end'
+                  norm='del(.version) | if .packages then .packages[""] |= del(.version) else . end | if (.info | type) == "object" then .info |= del(.version) else . end'
                   a=$(raw "$file" "$parent") || exit 1; a=$(jq -S "$norm" <<<"$a") || exit 1
                   b=$(raw "$file" "$SHA") || exit 1; b=$(jq -S "$norm" <<<"$b") || exit 1
                   [ "$a" = "$b" ] || bad+="non-version change in $file"$'\n' ;;

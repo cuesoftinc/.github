@@ -30,6 +30,8 @@ jobs:
         run: |
           python -c "import yaml; print(yaml.safe_load(open('.github/workflows/release-guard.yml'))['jobs']['guard']['steps'][0]['run'])" > guard.sh
           bash -n guard.sh
+      - name: Guard retries only transient API errors
+        run: tests/guard/retry.sh
       - name: Lint catches every fixture
         run: tests/lint/run.sh
       - name: This repository's own workflows pass the lint
