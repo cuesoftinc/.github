@@ -1,0 +1,26 @@
+# Reusable check: fails the build when a workflow in the calling repository
+# ships to production without running the release guard first.
+name: release guard lint
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: release guard lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: cuesoftinc/.github
+          ref: main
+          path: .release-guard
+      - name: Check production workflows call the release guard
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check pyyaml
+          python3 .release-guard/scripts/release_guard_lint.py .github/workflows

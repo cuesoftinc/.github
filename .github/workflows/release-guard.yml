@@ -1,0 +1,157 @@
+# Reusable release guard for cuesoftinc. Call it as the first job of every
+# workflow that deploys or publishes, and make every deploying job need it.
+# It refuses to go on unless CI passed on the commit being shipped (or, for a
+# version-only [skip ci] release commit, on its parent), staging succeeded on
+# the commit staging actually ran, and the commit is on the default branch.
+# Usage: docs/release-guard.md
+name: release guard
+
+on:
+  workflow_call:
+    inputs:
+      ci-checks:
+        description: Newline-separated CI check-run names that must have succeeded.
+        required: true
+        type: string
+      skippable-checks:
+        description: Names from ci-checks that may also conclude skipped (a tested-tree skip).
+        required: false
+        type: string
+        default: ""
+      staging-checks:
+        description: Newline-separated staging check-run names that must have succeeded. Empty for a staging deploy itself.
+        required: false
+        type: string
+        default: ""
+      staging-on:
+        description: Where staging checks are read. released (the released commit, e.g. App Hosting auto-rollout) or tested (the commit CI is read on, e.g. a push-triggered staging workflow).
+        required: false
+        type: string
+        default: released
+      sha:
+        description: Commit to verify. Defaults to the commit the calling workflow runs on.
+        required: false
+        type: string
+        default: ""
+      release-files:
+        description: Space-separated files a version-only [skip ci] release commit may change.
+        required: false
+        type: string
+        default: CHANGELOG.md package.json package-lock.json
+      require-default-branch:
+        description: Refuse commits that are not on the default branch.
+        required: false
+        type: boolean
+        default: true
+      wait-minutes:
+        description: How long to wait for pending checks before refusing.
+        required: false
+        type: number
+        default: 45
+
+permissions:
+  checks: read
+  contents: read
+
+jobs:
+  guard:
+    name: guard · tested commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Require green CI and staging on the released commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ inputs.sha != '' && inputs.sha || github.sha }}
+          CI_CHECKS: ${{ inputs.ci-checks }}
+          SKIPPABLE_CHECKS: ${{ inputs.skippable-checks }}
+          STAGING_CHECKS: ${{ inputs.staging-checks }}
+          STAGING_ON: ${{ inputs.staging-on }}
+          RELEASE_FILES: ${{ inputs.release-files }}
+          REQUIRE_DEFAULT_BRANCH: ${{ inputs.require-default-branch }}
+          WAIT_MINUTES: ${{ inputs.wait-minutes }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          list() { printf '%s\n' "$1" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' || true; }
+          mapfile -t ci < <(list "${CI_CHECKS:-}")
+          mapfile -t staging < <(list "${STAGING_CHECKS:-}")
+          mapfile -t skippable < <(list "${SKIPPABLE_CHECKS:-}")
+          STAGING_ON=${STAGING_ON:-released}
+          case "$STAGING_ON" in released|tested) ;; *) echo "::error::release guard: staging-on must be released or tested"; exit 1 ;; esac
+          if [ "${#ci[@]}" -eq 0 ]; then echo "::error::release guard: ci-checks is empty"; exit 1; fi
+
+          ci_sha="$SHA"
+          commit=$(gh api "repos/$REPO/commits/$SHA")
+          message=$(jq -r '.commit.message' <<<"$commit")
+          if grep -qiE '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]' <<<"$message"; then
+            parents=$(jq -r '.parents | length' <<<"$commit")
+            [ "$parents" -eq 1 ] || { echo "::error::release guard: $SHA skips CI and is not a single-parent release commit"; exit 1; }
+            read -r -a allowed <<<"${RELEASE_FILES:-CHANGELOG.md package.json package-lock.json}"
+            parent=$(jq -r '.parents[0].sha' <<<"$commit")
+            raw() { gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$1?ref=$2" 2>/dev/null || echo '{}'; }
+            bad=""
+            while IFS=$'\t' read -r file patch_b64; do
+              if ! printf '%s\n' "${allowed[@]}" | grep -qxF "$file"; then bad+="file $file"$'\n'; continue; fi
+              case "$file" in
+                *CHANGELOG.md) ;;
+                *.json)  # same document once version fields are removed
+                  norm='del(.version) | if .packages then .packages[""] |= del(.version) else . end'
+                  a=$(raw "$file" "$parent" | jq -S "$norm") b=$(raw "$file" "$SHA" | jq -S "$norm")
+                  [ "$a" = "$b" ] || bad+="non-version change in $file"$'\n' ;;
+                *)
+                  extra=$(base64 -d <<<"$patch_b64" | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' \
+                    | grep -vE '^[+-][[:space:]]*("version"[[:space:]]*:|version[[:space:]]*[:=])' || true)
+                  [ -z "$extra" ] || bad+="non-version line in $file"$'\n' ;;
+              esac
+            done < <(jq -r '.files[] | [.filename, ((.patch // "") | @base64)] | @tsv' <<<"$commit")
+            if [ -n "$bad" ]; then
+              echo "::error::release guard: $SHA skips CI but changes more than version files:"; echo "$bad"; exit 1
+            fi
+            ci_sha=$parent
+            echo "$SHA is a version-only [skip ci] release commit; CI is verified on its parent $ci_sha."
+          fi
+
+          deadline=$(( $(date +%s) + ${WAIT_MINUTES:-45} * 60 ))
+          state() {  # name runs -> success|failed:<c>|pending:<s>
+            local ok=success
+            printf '%s\n' "${skippable[@]}" | grep -qxF "$1" && ok="success skipped"
+            printf '%s\n' "$2" | awk -F'\t' -v n="$1" '$1 == n {print; exit}' | {
+              IFS=$'\t' read -r _ status conclusion || { echo "pending:not started"; return; }
+              if [ "$status" != completed ]; then echo "pending:$status"
+              elif [[ " $ok " == *" $conclusion "* ]]; then echo success
+              else echo "failed:$conclusion"; fi; }
+          }
+          runs_for() { gh api --paginate "repos/$REPO/commits/$1/check-runs?filter=latest&per_page=100" \
+            --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv'; }
+
+          st_sha=$SHA; [ "$STAGING_ON" = tested ] && st_sha=$ci_sha
+          echo "CI checks on $ci_sha: ${ci[*]}"
+          [ "${#staging[@]}" -gt 0 ] && echo "Staging checks on $st_sha: ${staging[*]}"
+          while :; do
+            ci_runs=$(runs_for "$ci_sha"); st_runs=$([ "${#staging[@]}" -gt 0 ] && runs_for "$st_sha" || true)
+            pending=()
+            for pair in "${ci[@]/#/ci|}" "${staging[@]/#/staging|}"; do
+              kind=${pair%%|*}; name=${pair#*|}; [ -n "$name" ] || continue
+              if [ "$kind" = ci ]; then s=$(state "$name" "$ci_runs"); at=$ci_sha; else s=$(state "$name" "$st_runs"); at=$st_sha; fi
+              case "$s" in
+                success) ;;
+                failed:*) echo "::error::release guard: $kind check '$name' concluded '${s#failed:}' on $at. Not deploying."; exit 1 ;;
+                *) pending+=("$name on ${at:0:7} (${s#pending:})") ;;
+              esac
+            done
+            if [ "${#pending[@]}" -eq 0 ]; then
+              if [ "${REQUIRE_DEFAULT_BRANCH:-true}" = true ]; then
+                branch=$(gh api "repos/$REPO" --jq .default_branch)
+                rel=$(gh api "repos/$REPO/compare/$branch...$SHA" --jq .status)
+                case "$rel" in behind|identical) ;; *) echo "::error::release guard: $SHA is not on $branch ($rel). Release only commits that reached $branch."; exit 1 ;; esac
+              fi
+              echo "Release guard passed."; exit 0
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::release guard: gave up after ${WAIT_MINUTES:-45} min waiting on: $(IFS=';'; echo "${pending[*]}")"; exit 1
+            fi
+            echo "Waiting on: $(IFS=';'; echo "${pending[*]}")"; sleep 30
+          done
