@@ -140,7 +140,7 @@ jobs:
                 *)
                   [ -n "$patch_b64" ] || { bad+="no diff text for $file"$'\n'; continue; }
                   extra=$(base64 -d <<<"$patch_b64" | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' \
-                    | grep -vE '^[+-][[:space:]]*("version"[[:space:]]*:|version[[:space:]]*[:=])' || true)
+                    | grep -vE '^[+-]version[[:space:]]*[:=]' || true)
                   [ -z "$extra" ] || bad+="non-version line in $file"$'\n' ;;
               esac
             done <<<"$files"
