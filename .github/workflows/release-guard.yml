@@ -38,6 +38,11 @@ on:
         required: false
         type: string
         default: CHANGELOG.md package.json package-lock.json
+      notes-files:
+        description: Space-separated files from release-files whose text a release commit may change freely (changelogs, store release notes).
+        required: false
+        type: string
+        default: CHANGELOG.md
       require-default-branch:
         description: Refuse commits that are not on the default branch.
         required: false
@@ -76,6 +81,7 @@ jobs:
           STAGING_CHECKS: ${{ inputs.staging-checks }}
           STAGING_ON: ${{ inputs.staging-on }}
           RELEASE_FILES: ${{ inputs.release-files }}
+          NOTES_FILES: ${{ inputs.notes-files }}
           REQUIRE_DEFAULT_BRANCH: ${{ inputs.require-default-branch }}
           WAIT_MINUTES: ${{ inputs.wait-minutes }}
         shell: bash
@@ -109,6 +115,7 @@ jobs:
             parents=$(jq -r '.parents | length' <<<"$commit")
             [ "$parents" -eq 1 ] || { echo "::error::release guard: $SHA skips CI and is not a single-parent release commit"; exit 1; }
             read -r -a allowed <<<"${RELEASE_FILES:-CHANGELOG.md package.json package-lock.json}"
+            read -r -a notes <<<"${NOTES_FILES:-CHANGELOG.md}"
             parent=$(jq -r '.parents[0].sha' <<<"$commit")
             raw() {  # file ref -> contents, null when absent; any other error stops the guard
               local out err
@@ -123,8 +130,8 @@ jobs:
             while IFS=$'\t' read -r file fstatus patch_b64; do
               if ! printf '%s\n' "${allowed[@]}" | grep -qxF "$file"; then bad+="file $file"$'\n'; continue; fi
               case "$fstatus" in modified|added) ;; *) bad+="$fstatus $file"$'\n'; continue ;; esac
+              if printf '%s\n' "${notes[@]}" | grep -qxF "$file"; then continue; fi
               case "$file" in
-                *CHANGELOG.md) ;;
                 *.json)  # same document once version fields are removed
                   norm='del(.version) | if .packages then .packages[""] |= del(.version) else . end | if (.info | type) == "object" then .info |= del(.version) else . end'
                   a=$(raw "$file" "$parent") || exit 1; a=$(jq -S "$norm" <<<"$a") || exit 1
