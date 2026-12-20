@@ -52,10 +52,10 @@ CueTA™ trains our engineers on live AI work, CueLABS™ proves them in public 
 Most companies ask you to trust their process. We let you inspect ours. The products our engineers train on are open source under the MIT licence. Every commit carries their name. The [engineering standard](https://github.com/cuesoftinc/oss-engineering-standards) they follow is published.
 
 <p align="center">
-  <a href="https://upstat.cuesoft.io"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/card-upstat-dark.svg"><img src="assets/card-upstat-light.svg" alt="Upstat, open source under the MIT licence. All your telemetry in one open platform. upstat.cuesoft.io" width="419"></picture></a>
-  <a href="https://expendit.cuesoft.io"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/card-expendit-dark.svg"><img src="assets/card-expendit-light.svg" alt="Expendit, open source under the MIT licence. See every naira and file every tax. expendit.cuesoft.io" width="419"></picture></a>
   <a href="https://apparule.cuesoft.io"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/card-apparule-dark.svg"><img src="assets/card-apparule-light.svg" alt="Apparule, open source under the MIT licence. Two photos, and clothes that fit. apparule.cuesoft.io" width="419"></picture></a>
   <a href="https://consoless.cuesoft.io"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/card-consoless-dark.svg"><img src="assets/card-consoless-light.svg" alt="Consoless, early stage, open source under the MIT licence. An open-source platform for making games by chatting. consoless.cuesoft.io" width="419"></picture></a>
+  <a href="https://expendit.cuesoft.io"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/card-expendit-dark.svg"><img src="assets/card-expendit-light.svg" alt="Expendit, open source under the MIT licence. See every naira and file every tax. expendit.cuesoft.io" width="419"></picture></a>
+  <a href="https://upstat.cuesoft.io"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/card-upstat-dark.svg"><img src="assets/card-upstat-light.svg" alt="Upstat, open source under the MIT licence. All your telemetry in one open platform. upstat.cuesoft.io" width="419"></picture></a>
 </p>
 
 **Source** · [Upstat](https://github.com/cuesoftinc/upstat) · [Expendit](https://github.com/cuesoftinc/expendit) · [Apparule](https://github.com/cuesoftinc/apparule) · [Consoless](https://github.com/cuesoftinc/consoless) · [Handbook](https://github.com/cuesoftinc/handbook)
