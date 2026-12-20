@@ -41,6 +41,7 @@ THEMES = {
 #   two-up   2 x 419 + 4     = 842
 #   three-up 3 x 277 + 2 x 4 = 839
 # Masters are drawn at twice the shown size, so rx 8 and rx 6 render at 4 and 3.
+# Every card shares one type scale, padding and height; only the width changes between two-up and three-up.
 TWO_UP, THREE_UP = 419, 277
 
 
@@ -106,34 +107,41 @@ def numeral(num):
 
 # ------------------------------------------------------------------ cards
 PAD = 40
+CHIP, NAME, BODY, DOMAIN = 24, 56, 30, 26  # master px; shown at half
+MAX_LINES = 3
+CARD_HEIGHTS = set()
 
 
-def card(slug, width, chip, name, line, domain, body_size, name_size, max_lines, chip_size=24, dom_size=26):
+def card(slug, shown_width, chip, name, line, domain):
+    assert shown_width in (TWO_UP, THREE_UP), slug
+    width = shown_width * 2
     maxw = width - 2 * PAD
-    lines = wrap(MEDIUM, line, body_size, maxw)
-    while len(lines) > 1 and len(wrap(MEDIUM, line, body_size, maxw - 4)) == len(lines):
+    lines = wrap(MEDIUM, line, BODY, maxw)
+    while len(lines) > 1 and len(wrap(MEDIUM, line, BODY, maxw - 4)) == len(lines):
         maxw -= 4  # balance the rag
-    lines = wrap(MEDIUM, line, body_size, maxw)
-    assert len(lines) <= max_lines, (slug, lines)
-    assert EXTRABOLD.width(name, name_size, -0.02) <= width - 2 * PAD, slug
-    lead = round(body_size * 1.31)
-    chip_h = chip_size + 20
-    name_y = PAD + chip_h + 28 + round(name_size * 0.78)
-    body_y = name_y + round(name_size * 0.30) + round(body_size * 1.05)
-    dom_y = body_y + (max_lines - 1) * lead + round(body_size * 0.5) + 48 + (16 if width >= 800 else 0)
+    lines = wrap(MEDIUM, line, BODY, maxw)
+    assert len(lines) <= MAX_LINES, (slug, lines)
+    assert EXTRABOLD.width(name, NAME, -0.02) <= width - 2 * PAD, slug
+    lead = round(BODY * 1.31)
+    chip_h = CHIP + 20
+    name_y = PAD + chip_h + 28 + round(NAME * 0.78)
+    body_y = name_y + round(NAME * 0.30) + round(BODY * 1.05)
+    dom_y = body_y + (MAX_LINES - 1) * lead + round(BODY * 0.5) + 48
     height = dom_y + PAD - 4
+    CARD_HEIGHTS.add(height)
+    assert len(CARD_HEIGHTS) == 1, (slug, CARD_HEIGHTS)
     for t, th in THEMES.items():
         ink = th['ink']
         d = Doc(width, height)
         d.raw(f'<rect x="1" y="1" width="{width - 2}" height="{height - 2}" rx="8" fill="{ink}" '
               f'fill-opacity="{fmt(th["field"])}" stroke="{ink}" stroke-opacity="{fmt(th["line"])}" stroke-width="2"/>')
-        cw = SEMIBOLD.width(chip, chip_size, 0.08) + 32
+        cw = SEMIBOLD.width(chip, CHIP, 0.08) + 32
         d.raw(f'<rect x="{PAD}" y="{PAD}" width="{fmt(cw)}" height="{chip_h}" rx="6" fill="{BLUE}"/>')
-        d.text(SEMIBOLD, chip, PAD + 16, PAD + round(chip_h * 0.70), chip_size, WHITE, track=0.08)
-        d.text(EXTRABOLD, name, PAD - 2, name_y, name_size, ink, track=-0.02)
+        d.text(SEMIBOLD, chip, PAD + 16, PAD + round(chip_h * 0.70), CHIP, WHITE, track=0.08)
+        d.text(EXTRABOLD, name, PAD - 2, name_y, NAME, ink, track=-0.02)
         for i, ln in enumerate(lines):
-            d.text(MEDIUM, ln, PAD, body_y + i * lead, body_size, ink, th['body'])
-        d.text(BOLD, domain + ' →', PAD, dom_y, dom_size, ink, th['sig'], track=0.02)
+            d.text(MEDIUM, ln, PAD, body_y + i * lead, BODY, ink, th['body'])
+        d.text(BOLD, domain + ' →', PAD, dom_y, DOMAIN, ink, th['sig'], track=0.02)
         write(f'card-{slug}-{t}.svg', d.svg(f'{name}. {line} {domain}'))
 
 
@@ -160,9 +168,9 @@ hero()
 for n in ['01', '02', '03', '04', '05']:
     numeral(n)
 for s, chip, n, ln, dom in THREE:
-    card(s, THREE_UP * 2, chip, n, ln, dom, body_size=30, name_size=56, max_lines=3)
+    card(s, THREE_UP, chip, n, ln, dom)
 for s, chip, n, ln, dom in OSS:
-    card(s, TWO_UP * 2, chip, n, ln, dom, body_size=44, name_size=82, max_lines=2, chip_size=30, dom_size=30)
+    card(s, TWO_UP, chip, n, ln, dom)
 
 for f in sorted(os.listdir(OUT)):
     print(f'{os.path.getsize(OUT + f):>7}  {f}')
