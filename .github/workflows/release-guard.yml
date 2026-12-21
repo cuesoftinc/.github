@@ -193,7 +193,8 @@ jobs:
           # - had nothing fail, time out or need action, and every job it lost was cancelled only once that newer run
           #   had started (a timeout or a cancel by hand ends earlier). A check named in ci-checks may conclude failure
           #   only as a roll-up: no other job failed, and at least one was cancelled.
-          # Any API error blocks. The newer commit's own CI is not read here: the released commit contains this one,
+          # A cancel by hand made after a newer push had started looks the same, and passes. Any API error blocks.
+          # The newer commit's own CI is not read here: the released commit contains this one,
           # and its CI has already passed.
           superseded() {
             local suites suite run conclusion event branch wf created updated id candidates newer sha at jobs name done_at lost
@@ -220,10 +221,12 @@ jobs:
               lost=0
               while IFS=$'\t' read -r name conclusion done_at; do
                 [ -n "$name" ] || continue
+                done_at=${done_at:-$updated}  # a job cancelled before it started may carry no completed_at
                 case "$conclusion" in
                   success|skipped|neutral) ;;
-                  cancelled) [ -n "$done_at" ] && ! [[ "$done_at" < "$newer" ]] || return 1; lost=1 ;;
-                  failure) printf '%s\n' "${ci[@]}" | grep -qxF "$name" || return 1 ;;
+                  cancelled) ! [[ "$done_at" < "$newer" ]] || return 1; lost=1 ;;
+                  # A roll-up (if: always()) fails after the cancel; a real job that failed earlier does not.
+                  failure) printf '%s\n' "${ci[@]}" | grep -qxF "$name" && ! [[ "$done_at" < "$newer" ]] || return 1 ;;
                   *) return 1 ;;
                 esac
               done <<<"$jobs"

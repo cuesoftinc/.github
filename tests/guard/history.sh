@@ -57,6 +57,8 @@ check "a job failed before the cancel blocks"             1 JOBS="$(job verify f
 check "a job timed out before the cancel blocks"          1 JOBS="$(job verify failure),$(job unit timed_out)"
 check "a timeout reported as cancelled, early, blocks"    1 JOBS="$(job verify failure),$(job unit cancelled 2026-12-20T06:01:00Z)"
 check "the checked job itself failed, nothing cancelled"  1 JOBS="$(job verify failure),$(job lint success)"
+check "the checked job failed early, a sibling cancelled"  1 JOBS="$(job verify failure 2026-12-20T06:01:00Z),$(job lint cancelled)"
+check "a cancelled job with no completion time passes"    0 JOBS="$(job verify failure),$(job unit cancelled '')"
 check "a job needing action blocks"                       1 JOBS="$(job verify failure),$(job unit action_required)"
 check "cancelled by hand (no newer run) blocks"           1 NEWER=
 check "a check cancelled by hand blocks (was a warning)"  1 C1=cancelled JOBS="$(job verify cancelled)" NEWER=
