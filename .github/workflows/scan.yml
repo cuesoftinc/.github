@@ -1,0 +1,98 @@
+# Reusable code scanning for private repositories: Semgrep CE (code) and osv-scanner (dependencies).
+# Private repositories carry no GitHub Code Security, so findings stay in the job log and summary, never in code
+# scanning. On a pull request each job fails only on findings the pull request adds, so an old finding never blocks
+# unrelated work; on a push or a schedule it reports everything and passes. Public repositories use CodeQL default
+# setup instead. Usage: docs/scan.md
+name: scan
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: Runner label. Defaults to the org variable CI_RUNNER, then ubuntu-latest.
+        required: false
+        type: string
+        default: ""
+      semgrep-config:
+        description: Semgrep rule sets, space-separated.
+        required: false
+        type: string
+        default: p/default
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep:
+    name: scan · semgrep
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    container: semgrep/semgrep:1.190.0
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Semgrep CE
+        env:
+          CONFIG: ${{ inputs.semgrep-config }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          args=(--metrics off --disable-version-check)
+          for c in $CONFIG; do args+=(--config "$c"); done
+          if [ -n "${BASE:-}" ]; then
+            # Only what this pull request adds fails the job.
+            semgrep scan "${args[@]}" --baseline-commit "$BASE" --error
+          else
+            semgrep scan "${args[@]}"
+          fi
+
+  osv:
+    name: scan · osv
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install osv-scanner
+        env:
+          VERSION: v2.8.0
+          SHA256: 8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/osv-scanner" "https://github.com/google/osv-scanner/releases/download/$VERSION/osv-scanner_linux_amd64"
+          echo "$SHA256  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+      - name: Known vulnerabilities in dependencies
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          osv="$RUNNER_TEMP/osv-scanner"
+          # One line per package version and advisory. Exit 1 means findings and 128 means no lockfile: both are results.
+          found() {
+            local code=0
+            "$osv" scan source --recursive --format json --output "$2" "$1" >/dev/null 2>&1 || code=$?
+            case "$code" in 0|1|128) ;; *) echo "::error::osv-scanner failed ($code)"; exit "$code" ;; esac
+            [ -s "$2" ] || echo '{}' >"$2"
+            jq -r '.results[]?.packages[]? | . as $p | .vulnerabilities[]? | "\($p.package.ecosystem) \($p.package.name)@\($p.package.version) \(.id)"' "$2" | sort -u
+          }
+          found . "$RUNNER_TEMP/head.json" >"$RUNNER_TEMP/head.txt"
+          echo "$(wc -l <"$RUNNER_TEMP/head.txt") known vulnerabilities in dependencies"
+          if [ -z "${BASE:-}" ]; then
+            cat "$RUNNER_TEMP/head.txt"; exit 0
+          fi
+          git worktree add --quiet --detach "$RUNNER_TEMP/base" "$BASE"
+          found "$RUNNER_TEMP/base" "$RUNNER_TEMP/base.json" >"$RUNNER_TEMP/base.txt"
+          added=$(comm -13 "$RUNNER_TEMP/base.txt" "$RUNNER_TEMP/head.txt")
+          if [ -n "$added" ]; then
+            echo "::error::this pull request adds dependencies with known vulnerabilities"
+            printf '%s\n' "$added" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "No vulnerability added by this pull request."
