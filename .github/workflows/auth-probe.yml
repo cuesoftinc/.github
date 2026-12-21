@@ -21,7 +21,7 @@ on:
         type: string
         default: ""
       service-account:
-        description: The deployer's email.
+        description: The deployer's email (environment mode only; the refusal variant needs only the provider).
         required: false
         type: string
         default: ""
@@ -63,35 +63,44 @@ jobs:
           gcloud projects describe "$PROJECT" --format='value(projectId,lifecycleState)' \
             || echo "::notice::projects.get is not among this deployer's roles; authentication itself succeeded"
 
-  # The refusal variant: no environment, so the OIDC subject carries no ":environment:" and no environment rule stands in
-  # front of WIF. Dispatched from a feature branch, the provider's attributeCondition must reject the token exchange; the
-  # job passes only when it does, and fails if a token is ever issued.
+  # The refusal variant: no environment, so no environment rule stands in front of WIF. It asks Google's STS for a token
+  # with this job's OIDC token, directly, through the provider named by project number only (no project id or account
+  # email, so it fits repositories that forbid naming production). It passes only on an STS rejection that names the
+  # attribute condition, and fails if a token is ever issued or the answer is anything else. No token is ever printed.
   # release-guard: exempt-job refused it deploys nothing: it proves the provider refuses a token
   refused:
     if: inputs.environment == ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Inputs name a provider and a deployer
+      - name: The provider refuses this ref's token
         env:
           PROVIDER: ${{ inputs.provider }}
-          SERVICE_ACCOUNT: ${{ inputs.service-account }}
-        run: |
-          [ -n "$PROVIDER" ] && [ -n "$SERVICE_ACCOUNT" ] || { echo "::error::provider and service-account are required"; exit 1; }
-      - id: auth
-        continue-on-error: true
-        uses: google-github-actions/auth@v3
-        with:
-          workload_identity_provider: ${{ inputs.provider }}
-          service_account: ${{ inputs.service-account }}
-          token_format: access_token
-      - name: The token exchange was refused
-        env:
-          OUTCOME: ${{ steps.auth.outcome }}
           REF: ${{ github.ref }}
         run: |
-          if [ "$OUTCOME" = success ]; then
-            echo "::error::WIF issued a token to ${GITHUB_REPOSITORY} on ${REF} with no environment: the condition does not refuse it"
+          set -euo pipefail
+          [[ "$PROVIDER" =~ ^projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]] ||
+            { echo "::error::provider must be projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<id>"; exit 1; }
+          oidc=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://iam.googleapis.com/$PROVIDER" | jq -r .value)
+          echo "::add-mask::$oidc"
+          body=$(jq -n --arg aud "//iam.googleapis.com/$PROVIDER" --arg tok "$oidc" '{
+            grant_type: "urn:ietf:params:oauth:grant-type:token-exchange", audience: $aud,
+            scope: "https://www.googleapis.com/auth/cloud-platform",
+            requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
+            subject_token: $tok, subject_token_type: "urn:ietf:params:oauth:token-type:jwt" }')
+          out=$(mktemp)
+          code=$(curl -sS -o "$out" -w '%{http_code}' -X POST https://sts.googleapis.com/v1/token \
+            -H 'Content-Type: application/json' --data "$body")
+          if [ "$code" = 200 ]; then
+            rm -f "$out"
+            echo "::error::STS issued a token to ${GITHUB_REPOSITORY} on ${REF}: the provider's condition does not refuse it"
             exit 1
           fi
-          echo "refused: ${GITHUB_REPOSITORY} on ${REF} got no token from the provider (see the auth step's error)"
+          reason=$(jq -r '.error_description // .error // "no reason"' "$out" 2>/dev/null || echo unreadable); rm -f "$out"
+          if [ "$code" = 400 ] && grep -qi 'attribute condition' <<<"$reason"; then
+            echo "refused: ${GITHUB_REPOSITORY} on ${REF}: STS $code: $reason"
+          else
+            echo "::error::inconclusive: STS answered $code ($reason), not an attribute-condition refusal"
+            exit 1
+          fi
