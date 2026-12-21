@@ -1,0 +1,17 @@
+on:
+  release:
+    types: [released]
+jobs:
+  guard:
+    uses: cuesoftinc/.github/.github/workflows/release-guard.yml@v1
+    permissions:
+      checks: read
+      contents: read
+    with:
+      ci-checks: build
+  release:
+    needs: guard
+    runs-on: ubuntu-latest
+    environment: Production
+    steps:
+      - run: npx -y firebase-tools@15 apphosting:rollouts:create app --force

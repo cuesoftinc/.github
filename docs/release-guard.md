@@ -12,14 +12,16 @@ Production must only ship what CI and staging have already proved. Branch protec
 3. Waits until every check in `staging-checks` has succeeded, on the released commit (`staging-on: released`, App Hosting auto-rollouts) or on the tested commit (`staging-on: tested`, push-triggered staging workflows).
 4. Refuses a commit that is not on the default branch.
 
-It gives up after `wait-minutes` (default 45).
+5. Reads every commit between the previous release and this one (`history`). `failures` (the default) refuses the release when a CI check failed on any of them and warns on cancelled or missing runs; `strict` refuses those too, for repositories whose CI never cancels a run on the default branch; `off` reads only the released commit. Version-only `[skip ci]` release commits are exempt.
+
+It gives up after `wait-minutes` (default 45). The job runs on `runner`, else the org variable `CI_RUNNER`, else `ubuntu-latest`.
 
 ## Using it
 
 ```yaml
 jobs:
   guard:
-    uses: cuesoftinc/.github/.github/workflows/release-guard.yml@main
+    uses: cuesoftinc/.github/.github/workflows/release-guard.yml@v1
     permissions:
       checks: read
       contents: read
@@ -37,7 +39,7 @@ jobs:
 
 Deploy jobs must build or check out exactly the commit the guard verified: `${{ needs.guard.outputs.sha }}` (the release tag's commit), never `main` or a `:latest` image.
 
-Every job that declares an environment, requests an OIDC token (job or workflow level), pushes an image, or runs a rollout, publish or apply command must need `guard`, called at `@main`. A job whose `if:` uses `always()`, `failure()` or `cancelled()` must need `guard` directly and also test `needs.guard.result == 'success'`.
+Every job that declares an environment, requests an OIDC token (job or workflow level), pushes an image, or runs a rollout, publish or apply command must need `guard`, called at a release tag (`@v1`) or `@main`. A job whose `if:` uses `always()`, `failure()` or `cancelled()` must need `guard` directly and also test `needs.guard.result == 'success'`.
 
 ## The check that fails the build
 
@@ -45,12 +47,14 @@ Add this job to the repository's CI workflow so a deploying job without the guar
 
 ```yaml
   release-guard-lint:
-    uses: cuesoftinc/.github/.github/workflows/release-guard-lint.yml@main
+    uses: cuesoftinc/.github/.github/workflows/release-guard-lint.yml@v1
 ```
 
 Run it locally with `python3 scripts/release_guard_lint.py <repo>/.github/workflows`. A workflow that deploys nothing can opt out with a comment line `# release-guard: exempt <reason>`; one job with `# release-guard: exempt-job <job-id> <reason>`.
 
-Test the lint itself with `tests/lint/run.sh`.
+The lint fails on a directory with no workflow, since a lint that read nothing proved nothing.
+
+Test the lint itself with `tests/lint/run.sh`, and the guard with `tests/guard/retry.sh` and `tests/guard/history.sh`.
 
 ## When a release is refused
 

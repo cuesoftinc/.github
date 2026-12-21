@@ -4,6 +4,12 @@ name: release guard lint
 
 on:
   workflow_call:
+    inputs:
+      runner:
+        description: Runner label. Defaults to the org variable CI_RUNNER, then ubuntu-latest.
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -11,7 +17,7 @@ permissions:
 jobs:
   lint:
     name: release guard lint
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
