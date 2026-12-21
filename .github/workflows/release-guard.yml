@@ -188,30 +188,47 @@ jobs:
           # way, and a roll-up check such as "CI done" reports it as failure. superseded <commit> <check name> succeeds
           # only when every run of that check on the commit belongs to a workflow run that:
           # - concluded cancelled, on a push;
-          # - had no job fail, time out or need action before it was cancelled (the checks named in ci-checks are
-          #   roll-ups, so their own failure is allowed);
-          # - was overtaken: a run of the same workflow for a different commit on the same branch started while it ran.
-          # A manual cancel, a timeout or a real failure therefore still blocks. The newer commit's own CI is not read
-          # here: the released commit contains this one, and its CI has already passed.
+          # - was overtaken: a push run of the same workflow on the same branch, for a commit that contains this one,
+          #   started after it and before it ended;
+          # - had nothing fail, time out or need action, and every job it lost was cancelled only once that newer run
+          #   had started (a timeout or a cancel by hand ends earlier). A check named in ci-checks may conclude failure
+          #   only as a roll-up: no other job failed, and at least one was cancelled.
+          # Any API error blocks. The newer commit's own CI is not read here: the released commit contains this one,
+          # and its CI has already passed.
           superseded() {
-            local suite run conclusion event branch wf created updated id newer name
-            local suites; suites=$(gh api --paginate "repos/$REPO/commits/$1/check-runs?filter=latest&per_page=100" \
-              --jq '.check_runs[] | [.name, (.check_suite.id | tostring)] | @tsv' | awk -F'\t' -v n="$2" '$1 == n {print $2}' | sort -u)
+            local suites suite run conclusion event branch wf created updated id candidates newer sha at jobs name done_at lost
+            suites=$(gh api --paginate "repos/$REPO/commits/$1/check-runs?filter=latest&per_page=100" \
+              --jq '.check_runs[] | [.name, (.check_suite.id | tostring)] | @tsv') || return 1
+            suites=$(awk -F'\t' -v n="$2" '$1 == n {print $2}' <<<"$suites" | sort -u)
             [ -n "$suites" ] || return 1
             for suite in $suites; do
               run=$(gh api "repos/$REPO/actions/runs?check_suite_id=$suite" \
-                --jq '.workflow_runs[0] | [.conclusion, .event, .head_branch, .workflow_id, .created_at, .updated_at, .id] | @tsv') || return 1
+                --jq '.workflow_runs[0] // empty | [.conclusion, .event, .head_branch, .workflow_id, .created_at, .updated_at, .id] | @tsv') || return 1
               IFS=$'\t' read -r conclusion event branch wf created updated id <<<"$run"
-              [ "$conclusion" = cancelled ] && [ "$event" = push ] || return 1
-              while IFS=$'\t' read -r name conclusion; do
-                case "$conclusion" in success|skipped|neutral|cancelled|"") continue ;; esac
-                [ "$conclusion" = failure ] && printf '%s\n' "${ci[@]}" | grep -qxF "$name" && continue
-                return 1
-              done < <(gh api --paginate "repos/$REPO/check-suites/$suite/check-runs?per_page=100" \
-                --jq '.check_runs[] | [.name, (.conclusion // "")] | @tsv')
-              newer=$(gh api "repos/$REPO/actions/workflows/$wf/runs?branch=$branch&event=push&created=$created..$updated&per_page=100" \
-                --jq "[.workflow_runs[] | select(.id != $id and .head_sha != \"$1\")] | length") || return 1
-              [ "${newer:-0}" -gt 0 ] || return 1
+              [ "$conclusion" = cancelled ] && [ "$event" = push ] && [ -n "$updated" ] || return 1
+              candidates=$(gh api "repos/$REPO/actions/workflows/$wf/runs?branch=$branch&event=push&created=$created..$updated&per_page=100" \
+                --jq ".workflow_runs[] | select(.id != $id and .head_sha != \"$1\" and .created_at > \"$created\") | [.created_at, .head_sha] | @tsv") || return 1
+              newer=""
+              while IFS=$'\t' read -r at sha; do
+                [ -n "$sha" ] || continue
+                [ "$(gh api "repos/$REPO/compare/$1...$sha" --jq .status)" = ahead ] || continue
+                { [ -z "$newer" ] || [[ "$at" < "$newer" ]]; } && newer=$at
+              done < <(sort <<<"$candidates")
+              [ -n "$newer" ] || return 1
+              jobs=$(gh api --paginate "repos/$REPO/check-suites/$suite/check-runs?per_page=100" \
+                --jq '.check_runs[] | [.name, (.conclusion // "none"), (.completed_at // "")] | @tsv') || return 1
+              lost=0
+              while IFS=$'\t' read -r name conclusion done_at; do
+                [ -n "$name" ] || continue
+                case "$conclusion" in
+                  success|skipped|neutral) ;;
+                  cancelled) [ -n "$done_at" ] && ! [[ "$done_at" < "$newer" ]] || return 1; lost=1 ;;
+                  failure) printf '%s\n' "${ci[@]}" | grep -qxF "$name" || return 1 ;;
+                  *) return 1 ;;
+                esac
+              done <<<"$jobs"
+              # A failed roll-up needs a cancelled job to explain it.
+              if awk -F'\t' '$2 == "failure"' <<<"$jobs" | grep -q .; then [ "$lost" = 1 ] || return 1; fi
             done
           }
 
