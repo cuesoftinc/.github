@@ -55,9 +55,11 @@ on:
         default: 45
       history:
         description: >-
-          Commits since the previous release that the guard also reads. failures (default) refuses any CI check that
-          failed on one of them and warns on cancelled or missing runs; strict refuses those too (for repositories
-          that never cancel a run on the default branch); off reads only the released commit.
+          Commits since the previous release that the guard also reads. A check whose run a newer push to the same
+          branch cancelled (concurrency cancel-in-progress), with no job of that run failed or timed out, passes:
+          the released commit contains that commit and its CI is green. failures (default) refuses any other failed,
+          timed-out or cancelled check and warns on missing or unfinished runs; strict refuses those too; off reads
+          only the released commit.
         required: false
         type: string
         default: failures
@@ -182,11 +184,62 @@ jobs:
           runs_for() { gh api --paginate "repos/$REPO/commits/$1/check-runs?filter=latest&per_page=100" \
             --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv'; }
 
+          # A run that a newer push to the same branch cancelled (concurrency cancel-in-progress) proves nothing either
+          # way, and a roll-up check such as "CI done" reports it as failure. superseded <commit> <check name> succeeds
+          # only when every run of that check on the commit belongs to a workflow run that:
+          # - concluded cancelled, on a push;
+          # - was overtaken: a push run of the same workflow on the same branch, for a commit that contains this one,
+          #   started after it and before it ended;
+          # - had nothing fail, time out or need action, and every job it lost was cancelled only once that newer run
+          #   had started (a timeout or a cancel by hand ends earlier). A check named in ci-checks may conclude failure
+          #   only as a roll-up: no other job failed, and at least one was cancelled.
+          # A cancel by hand made after a newer push had started looks the same, and passes. Any API error blocks.
+          # The newer commit's own CI is not read here: the released commit contains this one,
+          # and its CI has already passed.
+          superseded() {
+            local suites suite run conclusion event branch wf created updated id candidates newer sha at jobs name done_at lost
+            suites=$(gh api --paginate "repos/$REPO/commits/$1/check-runs?filter=latest&per_page=100" \
+              --jq '.check_runs[] | [.name, (.check_suite.id | tostring)] | @tsv') || return 1
+            suites=$(awk -F'\t' -v n="$2" '$1 == n {print $2}' <<<"$suites" | sort -u)
+            [ -n "$suites" ] || return 1
+            for suite in $suites; do
+              run=$(gh api "repos/$REPO/actions/runs?check_suite_id=$suite" \
+                --jq '.workflow_runs[0] // empty | [.conclusion, .event, .head_branch, .workflow_id, .created_at, .updated_at, .id] | @tsv') || return 1
+              IFS=$'\t' read -r conclusion event branch wf created updated id <<<"$run"
+              [ "$conclusion" = cancelled ] && [ "$event" = push ] && [ -n "$updated" ] || return 1
+              candidates=$(gh api "repos/$REPO/actions/workflows/$wf/runs?branch=$branch&event=push&created=$created..$updated&per_page=100" \
+                --jq ".workflow_runs[] | select(.id != $id and .head_sha != \"$1\" and .created_at > \"$created\") | [.created_at, .head_sha] | @tsv") || return 1
+              newer=""
+              while IFS=$'\t' read -r at sha; do
+                [ -n "$sha" ] || continue
+                [ "$(gh api "repos/$REPO/compare/$1...$sha" --jq .status)" = ahead ] || continue
+                { [ -z "$newer" ] || [[ "$at" < "$newer" ]]; } && newer=$at
+              done < <(sort <<<"$candidates")
+              [ -n "$newer" ] || return 1
+              jobs=$(gh api --paginate "repos/$REPO/check-suites/$suite/check-runs?per_page=100" \
+                --jq '.check_runs[] | [.name, (.conclusion // "none"), (.completed_at // "")] | @tsv') || return 1
+              lost=0
+              while IFS=$'\t' read -r name conclusion done_at; do
+                [ -n "$name" ] || continue
+                done_at=${done_at:-$updated}  # a job cancelled before it started may carry no completed_at
+                case "$conclusion" in
+                  success|skipped|neutral) ;;
+                  cancelled) ! [[ "$done_at" < "$newer" ]] || return 1; lost=1 ;;
+                  # A roll-up (if: always()) fails after the cancel; a real job that failed earlier does not.
+                  failure) printf '%s\n' "${ci[@]}" | grep -qxF "$name" && ! [[ "$done_at" < "$newer" ]] || return 1 ;;
+                  *) return 1 ;;
+                esac
+              done <<<"$jobs"
+              # A failed roll-up needs a cancelled job to explain it.
+              if awk -F'\t' '$2 == "failure"' <<<"$jobs" | grep -q .; then [ "$lost" = 1 ] || return 1; fi
+            done
+          }
+
           # Every commit between the previous release and this one must have passed CI too, not only the last: a red
           # commit that a later one papered over still shipped. A version-only [skip ci] commit is exempt, as above.
           history_check() {
             [ "$HISTORY" = off ] && return 0
-            local prev="" tag st c msg name s bad=() weak=()
+            local prev="" tag st c msg name s bad=() weak=() superseded_note=()
             while read -r tag; do
               [ -n "$tag" ] || continue
               st=$(gh api "repos/$REPO/compare/$tag...$ci_sha" --jq .status) || continue
@@ -201,8 +254,10 @@ jobs:
                 s=$(state "$name" "$runs")
                 case "$s" in
                   success) ;;
-                  failed:cancelled|pending:*) weak+=("$name on ${c:0:7} (${s#*:})") ;;
-                  *) bad+=("$name on ${c:0:7} (${s#failed:})") ;;
+                  pending:*) weak+=("$name on ${c:0:7} (${s#*:})") ;;
+                  *)
+                    if superseded "$c" "$name"; then superseded_note+=("${c:0:7}")
+                    else bad+=("$name on ${c:0:7} (${s#failed:})"); fi ;;
                 esac
               done
             done < <(gh api "repos/$REPO/compare/$prev...$ci_sha" --jq '.commits[] | [.sha, (.commit.message | @base64)] | @tsv')
@@ -211,6 +266,7 @@ jobs:
               echo "::error::release guard: commits since $prev did not pass CI: $(IFS=';'; echo "${bad[*]}")"; exit 1
             fi
             [ "${#weak[@]}" -eq 0 ] || echo "::warning::release guard: unproven commits since $prev: $(IFS=';'; echo "${weak[*]}")"
+            [ "${#superseded_note[@]}" -eq 0 ] || echo "Runs cancelled by a newer push, contained in $ci_sha: $(printf '%s\n' "${superseded_note[@]}" | sort -u | tr '\n' ' ')"
             echo "Every commit since $prev passed CI."
           }
 
