@@ -11,9 +11,20 @@ on:
   workflow_call:
     inputs:
       environment:
-        description: The GitHub environment whose GCP deployer to probe (it holds GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_SERVICE_ACCOUNT).
-        required: true
+        description: The GitHub environment whose GCP deployer to probe (it holds GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_SERVICE_ACCOUNT). Empty runs the refusal variant.
+        required: false
         type: string
+        default: ""
+      provider:
+        description: Refusal variant only. The WIF provider's full resource name (an identifier, not a secret).
+        required: false
+        type: string
+        default: ""
+      service-account:
+        description: Refusal variant only. The deployer's email.
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -22,6 +33,7 @@ permissions:
 jobs:
   # release-guard: exempt-job probe it deploys nothing: it only authenticates and makes one read-only call
   probe:
+    if: inputs.environment != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: ${{ inputs.environment }}
@@ -42,3 +54,36 @@ jobs:
           echo "authenticated: ${GITHUB_REPOSITORY} / ${ENVIRONMENT} on ${REF} as the deployer of ${PROJECT}"
           gcloud projects describe "$PROJECT" --format='value(projectId,lifecycleState)' \
             || echo "::notice::projects.get is not among this deployer's roles; authentication itself succeeded"
+
+  # The refusal variant: no environment, so the OIDC subject carries no ":environment:" and no environment rule stands in
+  # front of WIF. Dispatched from a feature branch, the provider's attributeCondition must reject the token exchange; the
+  # job passes only when it does, and fails if a token is ever issued.
+  # release-guard: exempt-job refused it deploys nothing: it proves the provider refuses a token
+  refused:
+    if: inputs.environment == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inputs name a provider and a deployer
+        env:
+          PROVIDER: ${{ inputs.provider }}
+          SERVICE_ACCOUNT: ${{ inputs.service-account }}
+        run: |
+          [ -n "$PROVIDER" ] && [ -n "$SERVICE_ACCOUNT" ] || { echo "::error::provider and service-account are required"; exit 1; }
+      - id: auth
+        continue-on-error: true
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ inputs.provider }}
+          service_account: ${{ inputs.service-account }}
+          token_format: access_token
+      - name: The token exchange was refused
+        env:
+          OUTCOME: ${{ steps.auth.outcome }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$OUTCOME" = success ]; then
+            echo "::error::WIF issued a token to ${GITHUB_REPOSITORY} on ${REF} with no environment: the condition does not refuse it"
+            exit 1
+          fi
+          echo "refused: ${GITHUB_REPOSITORY} on ${REF} got no token from the provider (see the auth step's error)"
