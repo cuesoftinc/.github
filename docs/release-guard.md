@@ -12,7 +12,7 @@ Production must only ship what CI and staging have already proved. Branch protec
 3. Waits until every check in `staging-checks` has succeeded, on the released commit (`staging-on: released`, App Hosting auto-rollouts) or on the tested commit (`staging-on: tested`, push-triggered staging workflows).
 4. Refuses a commit that is not on the default branch.
 
-5. Reads every commit between the previous release and this one (`history`). `failures` (the default) refuses the release when a CI check failed on any of them and warns on cancelled or missing runs; `strict` refuses those too, for repositories whose CI never cancels a run on the default branch; `off` reads only the released commit. Version-only `[skip ci]` release commits are exempt.
+5. Reads every commit between the previous release and this one (`history`). A check whose run was cancelled because a newer push to the same branch overtook it (concurrency `cancel-in-progress`) passes, provided no job of that run failed or timed out: the released commit contains that commit, and its CI has passed. A roll-up check such as `CI done` reports such a run as failure; that is allowed only for checks named in `ci-checks`. `failures` (the default) refuses any other failed, timed-out or cancelled check (a run cancelled by hand, for example) and warns on missing or unfinished runs; `strict` refuses those too; `off` reads only the released commit. Version-only `[skip ci]` release commits are exempt.
 
 It gives up after `wait-minutes` (default 45). The job runs on `runner`, else the org variable `CI_RUNNER`, else `ubuntu-latest`.
 
