@@ -54,10 +54,16 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v3
       - name: Read-only call as the deployer
         env:
-          PROJECT: ${{ steps.auth.outputs.project_id }}
+          SERVICE_ACCOUNT: ${{ inputs.service-account }}
           REF: ${{ github.ref }}
           ENVIRONMENT: ${{ inputs.environment }}
         run: |
+          # The deployer's project: the id in <name>@<project>.iam.gserviceaccount.com, or the number of a default
+          # compute account, <number>-compute@developer.gserviceaccount.com (projects describe takes either).
+          case "$SERVICE_ACCOUNT" in
+            *@developer.gserviceaccount.com) PROJECT=${SERVICE_ACCOUNT%%-compute@*} ;;
+            *) PROJECT=${SERVICE_ACCOUNT#*@}; PROJECT=${PROJECT%%.iam.gserviceaccount.com} ;;
+          esac
           gcloud auth print-access-token >/dev/null
           echo "authenticated: ${GITHUB_REPOSITORY} / ${ENVIRONMENT} on ${REF} as the deployer of ${PROJECT}"
           gcloud projects describe "$PROJECT" --format='value(projectId,lifecycleState)' \
