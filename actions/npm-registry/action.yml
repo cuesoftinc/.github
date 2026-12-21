@@ -1,0 +1,22 @@
+name: npm registry
+description: >-
+  Keyless read access to the @cuesoftinc npm packages in Artifact Registry, for any cuesoftinc workflow. Exchanges the
+  job's GitHub OIDC token for a one-hour read token (no secret, no PAT) and writes it to the user's ~/.npmrc, so the
+  repository's own .npmrc only names the registry. The job needs `permissions: id-token: write`.
+runs:
+  using: composite
+  steps:
+    - id: auth
+      uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+      with:
+        workload_identity_provider: projects/547419920714/locations/global/workloadIdentityPools/github-packages/providers/github
+        service_account: npm-reader@cuesoft-ci-runners.iam.gserviceaccount.com
+        token_format: access_token
+        create_credentials_file: false
+        export_environment_variables: false
+    - shell: bash
+      env:
+        TOKEN: ${{ steps.auth.outputs.access_token }}
+      run: |
+        # The token goes to the user config only, never the repository's .npmrc, and is masked by the auth step.
+        printf '//us-central1-npm.pkg.dev/cuesoft-ci-runners/npm/:_authToken=%s\n' "$TOKEN" >> ~/.npmrc
