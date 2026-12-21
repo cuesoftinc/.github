@@ -1,0 +1,43 @@
+# Proves a repository's GitHub environment can still authenticate to GCP through its Workload Identity Federation
+# provider, without deploying anything: it exchanges the job's OIDC token, impersonates the environment's deployer and
+# makes one read-only call. The provider's attributeCondition binds each (repository, environment) to the refs that may
+# deploy it (main and v* release tags; cuesoft-iac D11), so run the caller with workflow_dispatch:
+#   - on a v* tag or main: must pass;
+#   - on any other branch: must be refused (by the environment's deployment policy or by WIF).
+# Callers: a repository's .github/workflows/auth-probe.yml (`uses: cuesoftinc/.github/.github/workflows/auth-probe.yml@main`).
+name: auth-probe
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: The GitHub environment whose GCP deployer to probe (it holds GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_SERVICE_ACCOUNT).
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment }}
+    steps:
+      - id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Read-only call as the deployer
+        env:
+          PROJECT: ${{ steps.auth.outputs.project_id }}
+          REF: ${{ github.ref }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          gcloud auth print-access-token >/dev/null
+          echo "authenticated: ${GITHUB_REPOSITORY} / ${ENVIRONMENT} on ${REF} as the deployer of ${PROJECT}"
+          gcloud projects describe "$PROJECT" --format='value(projectId,lifecycleState)' \
+            || echo "::notice::projects.get is not among this deployer's roles; authentication itself succeeded"
