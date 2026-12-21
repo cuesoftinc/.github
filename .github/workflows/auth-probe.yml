@@ -11,17 +11,17 @@ on:
   workflow_call:
     inputs:
       environment:
-        description: The GitHub environment whose GCP deployer to probe (it holds GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_SERVICE_ACCOUNT). Empty runs the refusal variant.
+        description: The GitHub environment to authenticate through (it gates the run and binds the token's subject). Empty runs the refusal variant.
         required: false
         type: string
         default: ""
       provider:
-        description: Refusal variant only. The WIF provider's full resource name (an identifier, not a secret).
+        description: The WIF provider's full resource name (an identifier, not a secret).
         required: false
         type: string
         default: ""
       service-account:
-        description: Refusal variant only. The deployer's email.
+        description: The deployer's email.
         required: false
         type: string
         default: ""
@@ -38,11 +38,19 @@ jobs:
     timeout-minutes: 5
     environment: ${{ inputs.environment }}
     steps:
+      - name: Inputs name a provider and a deployer
+        env:
+          PROVIDER: ${{ inputs.provider }}
+          SERVICE_ACCOUNT: ${{ inputs.service-account }}
+        run: |
+          [ -n "$PROVIDER" ] && [ -n "$SERVICE_ACCOUNT" ] || { echo "::error::provider and service-account are required"; exit 1; }
+      # The provider and deployer are identifiers, not secrets: callers pass them as inputs, so no secret (and no
+      # `secrets: inherit`) reaches this workflow. The environment still gates the run and binds the token's subject.
       - id: auth
         uses: google-github-actions/auth@v3
         with:
-          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          workload_identity_provider: ${{ inputs.provider }}
+          service_account: ${{ inputs.service-account }}
       - uses: google-github-actions/setup-gcloud@v3
       - name: Read-only call as the deployer
         env:
