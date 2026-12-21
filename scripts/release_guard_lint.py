@@ -11,7 +11,8 @@ through other jobs. A deploying job whose `if:` uses always(), failure() or
 cancelled() would run even when the guard fails, so it must need the guard
 directly and test needs.<guard>.result == 'success'.
 
-The guard must be called at @main. A workflow, or one job in it, that
+The guard must be called at @main or a release tag (@v1, @v1.2, @v1.2.3).
+A directory with no workflow fails: a lint that read nothing proved nothing. A workflow, or one job in it, that
 deploys nothing can opt out with a comment line:
   # release-guard: exempt <reason>
   # release-guard: exempt-job <job-id> <reason>
@@ -22,7 +23,9 @@ import sys
 
 import yaml
 
-GUARD = "cuesoftinc/.github/.github/workflows/release-guard.yml@main"
+GUARD_PATH = "cuesoftinc/.github/.github/workflows/release-guard.yml"
+GUARD = f"{GUARD_PATH}@main"
+GUARD_REF = re.compile(r"^(main|v\d+(\.\d+){0,2})$")
 SHIP = re.compile(
     r"apphosting:rollouts:create|gcloud run (deploy|services (update|replace))|gcloud run jobs (deploy|update|replace)"
     r"|gcloud functions deploy|firebase(-tools)?(@\S+)?[^\n]*?\sdeploy\b(?![-.])|npm publish|pnpm publish|yarn publish|msstore publish|snapcraft upload"
@@ -77,9 +80,10 @@ def check(path):
     jobs = doc.get("jobs") or {}
     exempt = set(EXEMPT_JOB.findall(text))
     uses = {n: str(j.get("uses", "")) for n, j in jobs.items()}
-    guards = {n for n, u in uses.items() if u == GUARD}
-    problems = [f"{path}: job '{n}' calls the release guard at '{u.split('@', 1)[1]}'; call it at @main"
-                for n, u in uses.items() if u.startswith(GUARD.split("@")[0] + "@") and u != GUARD]
+    guarded_refs = {n: u.split("@", 1)[1] for n, u in uses.items() if u.startswith(GUARD_PATH + "@")}
+    guards = {n for n, ref in guarded_refs.items() if GUARD_REF.match(ref)}
+    problems = [f"{path}: job '{n}' calls the release guard at '{ref}'; call it at @main or a release tag"
+                for n, ref in guarded_refs.items() if n not in guards]
     perms = doc.get("permissions")
     deploying = {n: r for n, j in jobs.items() if n not in guards and n not in exempt and (r := deploys(j, perms))}
     if not deploying:
@@ -108,6 +112,9 @@ def check(path):
 def main():
     root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".github/workflows")
     files = sorted(list(root.glob("*.yml")) + list(root.glob("*.yaml")))
+    if not files:
+        print(f"::error::release guard lint: no workflow found in {root}")
+        return 1
     problems = [p for f in files for p in check(f)]
     for p in problems:
         print(f"::error::{p}")

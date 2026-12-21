@@ -1,0 +1,116 @@
+# Reusable: wake a staging Cloud SQL instance that office hours stopped, before a staging rollout needs it, and
+# re-run an App Hosting staging rollout that failed while it was down. Out of hours the instance is off
+# (cuesoft-iac#772); a merge at night would otherwise fail its staging rollout, and every production release that
+# waits for it. Running it while the instance is up changes nothing. Usage: docs/wake-staging-db.md
+# release-guard: exempt wakes a staging database and re-runs a staging rollout; deploys nothing to production
+name: wake staging database
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: Staging project holding the instance and its <instance>-office-start Scheduler job.
+        required: true
+        type: string
+      instance:
+        description: Cloud SQL instance name.
+        required: true
+        type: string
+      location:
+        description: Region of the Scheduler job and the App Hosting backend.
+        required: false
+        type: string
+        default: us-central1
+      environment:
+        description: GitHub environment whose GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_SERVICE_ACCOUNT secrets sign in as the waker.
+        required: true
+        type: string
+      apphosting-backend:
+        description: App Hosting staging backend whose rollout of this commit is re-run if it failed. Empty for none.
+        required: false
+        type: string
+        default: ""
+      apphosting-project:
+        description: Project of the App Hosting backend. Defaults to project.
+        required: false
+        type: string
+        default: ""
+      sha:
+        description: Commit whose staging rollout to check. Defaults to the calling workflow's commit.
+        required: false
+        type: string
+        default: ""
+      runner:
+        description: Runner label. Defaults to the org variable CI_RUNNER, then ubuntu-latest.
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  wake:
+    name: staging · wake database
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Start the instance and wait until it serves
+        env:
+          PROJECT: ${{ inputs.project }}
+          INSTANCE: ${{ inputs.instance }}
+          LOCATION: ${{ inputs.location }}
+        run: |
+          set -euo pipefail
+          gcloud scheduler jobs run "$INSTANCE-office-start" --project "$PROJECT" --location "$LOCATION"
+          deadline=$(( $(date +%s) + 600 ))
+          until [ "$(gcloud sql instances describe "$INSTANCE" --project "$PROJECT" --format='value(state,settings.activationPolicy)')" = "$(printf 'RUNNABLE\tALWAYS')" ]; do
+            [ "$(date +%s)" -lt "$deadline" ] || { echo "::error::$INSTANCE did not reach RUNNABLE within 10 minutes"; exit 1; }
+            sleep 10
+          done
+          echo "$INSTANCE is running."
+      - name: Re-run the staging rollout if it failed while the database was down
+        if: inputs.apphosting-backend != ''
+        env:
+          PROJECT: ${{ inputs.apphosting-project || inputs.project }}
+          LOCATION: ${{ inputs.location }}
+          BACKEND: ${{ inputs.apphosting-backend }}
+          SHA: ${{ inputs.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          api="https://firebaseapphosting.googleapis.com/v1/projects/$PROJECT/locations/$LOCATION/backends/$BACKEND"
+          call() { curl -fsS -H "Authorization: Bearer $(gcloud auth print-access-token)" -H "Content-Type: application/json" "$@"; }
+          # The newest rollout whose build is this commit: its name and state.
+          rollout_of_commit() {
+            call "$api/rollouts?pageSize=20" | jq -r '.rollouts // [] | sort_by(.createTime) | reverse | .[] | [.name, .state, .build] | @tsv' |
+              while IFS=$'\t' read -r name state build; do
+                [ "$(call "https://firebaseapphosting.googleapis.com/v1/$build" | jq -r '.source.codebase.hash // ""')" = "$SHA" ] && { printf '%s\t%s\t%s\n' "$name" "$state" "$build"; break; }
+              done
+          }
+          # App Hosting starts its own rollout on push; wait for it to settle (or appear) before judging it.
+          deadline=$(( $(date +%s) + 1500 ))
+          while :; do
+            found=$(rollout_of_commit || true)
+            state=$(cut -f2 <<<"$found")
+            case "$state" in SUCCEEDED) echo "Rollout of ${SHA:0:7} succeeded."; exit 0 ;; FAILED|CANCELLED) break ;; esac
+            [ "$(date +%s)" -lt "$deadline" ] || { echo "::error::no settled rollout of ${SHA:0:7} on $BACKEND within 25 minutes"; exit 1; }
+            sleep 30
+          done
+          build=$(cut -f3 <<<"$found")
+          echo "Rollout of ${SHA:0:7} ended $state; rolling out its build again."
+          id="rerun-$(date -u +%Y%m%d-%H%M%S)"
+          op=$(call -X POST "$api/rollouts?rolloutId=$id" -d "{\"build\": \"$build\"}" | jq -r .name)
+          until [ "$(call "https://firebaseapphosting.googleapis.com/v1/$op" | jq -r '.done // false')" = true ]; do
+            [ "$(date +%s)" -lt $(( deadline + 900 )) ] || { echo "::error::re-run rollout did not finish"; exit 1; }
+            sleep 20
+          done
+          final=$(call "$api/rollouts/$id" | jq -r .state)
+          [ "$final" = SUCCEEDED ] || { echo "::error::re-run rollout $id ended $final"; exit 1; }
+          echo "Re-run rollout $id succeeded."

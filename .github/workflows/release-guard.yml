@@ -53,6 +53,19 @@ on:
         required: false
         type: number
         default: 45
+      history:
+        description: >-
+          Commits since the previous release that the guard also reads. failures (default) refuses any CI check that
+          failed on one of them and warns on cancelled or missing runs; strict refuses those too (for repositories
+          that never cancel a run on the default branch); off reads only the released commit.
+        required: false
+        type: string
+        default: failures
+      runner:
+        description: Runner label. Defaults to the org variable CI_RUNNER, then ubuntu-latest.
+        required: false
+        type: string
+        default: ""
     outputs:
       sha:
         description: The commit the guard verified. Deploy jobs must build or check out exactly this commit.
@@ -65,7 +78,7 @@ permissions:
 jobs:
   guard:
     name: guard · tested commit
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     outputs:
       sha: ${{ steps.guard.outputs.sha }}
@@ -84,6 +97,7 @@ jobs:
           NOTES_FILES: ${{ inputs.notes-files }}
           REQUIRE_DEFAULT_BRANCH: ${{ inputs.require-default-branch }}
           WAIT_MINUTES: ${{ inputs.wait-minutes }}
+          HISTORY: ${{ inputs.history }}
         shell: bash
         run: |
           set -euo pipefail
@@ -106,6 +120,8 @@ jobs:
           STAGING_ON=${STAGING_ON:-released}
           case "$STAGING_ON" in released|tested) ;; *) echo "::error::release guard: staging-on must be released or tested"; exit 1 ;; esac
           if [ "${#ci[@]}" -eq 0 ]; then echo "::error::release guard: ci-checks is empty"; exit 1; fi
+          HISTORY=${HISTORY:-failures}
+          case "$HISTORY" in strict|failures|off) ;; *) echo "::error::release guard: history must be strict, failures or off"; exit 1 ;; esac
 
           ci_sha="$SHA"
           commit=$(gh api "repos/$REPO/commits/$SHA")
@@ -166,6 +182,38 @@ jobs:
           runs_for() { gh api --paginate "repos/$REPO/commits/$1/check-runs?filter=latest&per_page=100" \
             --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv'; }
 
+          # Every commit between the previous release and this one must have passed CI too, not only the last: a red
+          # commit that a later one papered over still shipped. A version-only [skip ci] commit is exempt, as above.
+          history_check() {
+            [ "$HISTORY" = off ] && return 0
+            local prev="" tag st c msg name s bad=() weak=()
+            while read -r tag; do
+              [ -n "$tag" ] || continue
+              st=$(gh api "repos/$REPO/compare/$tag...$ci_sha" --jq .status) || continue
+              if [ "$st" = ahead ]; then prev=$tag; break; fi
+            done < <(gh api "repos/$REPO/releases?per_page=10" --jq '.[] | select(.draft | not) | .tag_name')
+            if [ -z "$prev" ]; then echo "No earlier release precedes $ci_sha; history not read."; return 0; fi
+            while IFS=$'\t' read -r c msg; do
+              [ -n "$c" ] && [ "$c" != "$ci_sha" ] || continue
+              base64 -d <<<"$msg" | grep -qiE '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]' && continue
+              runs=$(runs_for "$c")
+              for name in "${ci[@]}"; do
+                s=$(state "$name" "$runs")
+                case "$s" in
+                  success) ;;
+                  failed:cancelled|pending:*) weak+=("$name on ${c:0:7} (${s#*:})") ;;
+                  *) bad+=("$name on ${c:0:7} (${s#failed:})") ;;
+                esac
+              done
+            done < <(gh api "repos/$REPO/compare/$prev...$ci_sha" --jq '.commits[] | [.sha, (.commit.message | @base64)] | @tsv')
+            if [ "$HISTORY" = strict ]; then bad+=("${weak[@]}"); weak=(); fi
+            if [ "${#bad[@]}" -gt 0 ]; then
+              echo "::error::release guard: commits since $prev did not pass CI: $(IFS=';'; echo "${bad[*]}")"; exit 1
+            fi
+            [ "${#weak[@]}" -eq 0 ] || echo "::warning::release guard: unproven commits since $prev: $(IFS=';'; echo "${weak[*]}")"
+            echo "Every commit since $prev passed CI."
+          }
+
           st_sha=$SHA; [ "$STAGING_ON" = tested ] && st_sha=$ci_sha
           echo "CI checks on $ci_sha: ${ci[*]}"
           [ "${#staging[@]}" -gt 0 ] && echo "Staging checks on $st_sha: ${staging[*]}"
@@ -187,6 +235,7 @@ jobs:
                 rel=$(gh api "repos/$REPO/compare/$branch...$SHA" --jq .status)
                 case "$rel" in behind|identical) ;; *) echo "::error::release guard: $SHA is not on $branch ($rel). Release only commits that reached $branch."; exit 1 ;; esac
               fi
+              history_check
               echo "Release guard passed."; exit 0
             fi
             if [ "$(date +%s)" -ge "$deadline" ]; then
