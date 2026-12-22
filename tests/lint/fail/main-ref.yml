@@ -1,0 +1,18 @@
+# The guard called at @main: an exceptions row would reach this caller without a tag move.
+on:
+  release:
+    types: [released]
+jobs:
+  guard:
+    uses: cuesoftinc/.github/.github/workflows/release-guard.yml@main
+    permissions:
+      checks: read
+      contents: read
+    with:
+      ci-checks: build
+  release:
+    needs: guard
+    runs-on: ubuntu-latest
+    environment: Production
+    steps:
+      - run: npx -y firebase-tools@15 apphosting:rollouts:create app --force

@@ -56,6 +56,10 @@ check "a row without a reason is malformed and blocks"    1 "o/r $C1 $later"
 check "an upper-case sha is malformed and blocks"         1 "o/r ${C1//1/A} $later reason"
 check "a malformed row blocks even beside a good one"     1 "o/r $C1 $later accepted advisory
 o/r nonsense"
+check "a comment line is skipped"                         0 "# accepted advisories
+o/r $C1 $later accepted advisory"
+check "a repeated row is malformed and blocks"            1 "o/r $C1 $later accepted advisory
+o/r $C1 $earlier accepted advisory"
 check "the released commit must still pass CI"            1 "o/r $C1 $later accepted advisory" HEAD_CI=failure
 check "the shipped list parses"                           0 "$shipped" HISTORY=off
 rm -rf "$tmp"; exit $rc

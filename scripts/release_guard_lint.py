@@ -11,7 +11,8 @@ through other jobs. A deploying job whose `if:` uses always(), failure() or
 cancelled() would run even when the guard fails, so it must need the guard
 directly and test needs.<guard>.result == 'success'.
 
-The guard must be called at @main or a release tag (@v1, @v1.2, @v1.2.3).
+The guard must be called at a release tag (@v1, @v1.2, @v1.2.3), never @main: its exceptions list reaches callers
+only when a tag moves.
 A directory with no workflow fails: a lint that read nothing proved nothing. A workflow, or one job in it, that
 deploys nothing can opt out with a comment line:
   # release-guard: exempt <reason>
@@ -24,8 +25,8 @@ import sys
 import yaml
 
 GUARD_PATH = "cuesoftinc/.github/.github/workflows/release-guard.yml"
-GUARD = f"{GUARD_PATH}@main"
-GUARD_REF = re.compile(r"^(main|v\d+(\.\d+){0,2})$")
+GUARD = f"{GUARD_PATH}@v1"
+GUARD_REF = re.compile(r"^v\d+(\.\d+){0,2}$")
 SHIP = re.compile(
     r"apphosting:rollouts:create|gcloud run (deploy|services (update|replace))|gcloud run jobs (deploy|update|replace)"
     r"|gcloud functions deploy|firebase(-tools)?(@\S+)?[^\n]*?\sdeploy\b(?![-.])|npm publish|pnpm publish|yarn publish|msstore publish|snapcraft upload"
@@ -82,7 +83,7 @@ def check(path):
     uses = {n: str(j.get("uses", "")) for n, j in jobs.items()}
     guarded_refs = {n: u.split("@", 1)[1] for n, u in uses.items() if u.startswith(GUARD_PATH + "@")}
     guards = {n for n, ref in guarded_refs.items() if GUARD_REF.match(ref)}
-    problems = [f"{path}: job '{n}' calls the release guard at '{ref}'; call it at @main or a release tag"
+    problems = [f"{path}: job '{n}' calls the release guard at '{ref}'; call it at a release tag such as @v1"
                 for n, ref in guarded_refs.items() if n not in guards]
     perms = doc.get("permissions")
     deploying = {n: r for n, j in jobs.items() if n not in guards and n not in exempt and (r := deploys(j, perms))}
