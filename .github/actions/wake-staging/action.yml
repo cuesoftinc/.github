@@ -21,7 +21,7 @@ runs:
         set -euo pipefail
         LOCATION=us-central1
         POLL="${WAKE_POLL_SECONDS:-10}"
-        LIMIT="${WAKE_LIMIT_SECONDS:-600}"
+        LIMIT="${WAKE_LIMIT_SECONDS:-900}"
         SETTLE="${WAKE_VM_SETTLE_SECONDS:-60}"
         g() { timeout 120 gcloud "$@"; }
 
@@ -49,7 +49,15 @@ runs:
           done
           echo "$what is up."
         }
-        sql_up() { [ "$(g sql instances describe "$1" --project "$PROJECT" --format='value(state,settings.activationPolicy)' 2>/dev/null || true)" = "$(printf 'RUNNABLE\tALWAYS')" ]; }
+        # Up means RUNNABLE and ALWAYS and no operation still running: the start's UPDATE operation can run for minutes after the
+        # instance already reports RUNNABLE, and the instance is not usable until it ends. A failed call counts as not up yet.
+        sql_up() {
+          local state pending
+          state=$(g sql instances describe "$1" --project "$PROJECT" --format='value(state,settings.activationPolicy)' 2>/dev/null) || return 1
+          [ "$state" = "$(printf 'RUNNABLE\tALWAYS')" ] || return 1
+          pending=$(g sql operations list --instance "$1" --project "$PROJECT" --filter='status!=DONE' --format='value(name)' 2>/dev/null) || return 1
+          [ -z "$pending" ]
+        }
         vm_up() { [ "$(g compute instances describe "$1" --zone "$2" --project "$PROJECT" --format='value(status)' 2>/dev/null || true)" = RUNNING ]; }
 
         for job in $names; do

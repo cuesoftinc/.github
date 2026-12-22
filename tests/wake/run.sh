@@ -30,6 +30,14 @@ grep -q 'scheduler jobs run other-job' "$tmp/calls" && fail "ran a job that is n
 grep -q 'sql instances describe x-stg-pg' "$tmp/calls" || fail "did not wait for the instance"
 grep -q 'compute instances describe x-stg-valkey --zone us-central1-a' "$tmp/calls" || fail "did not wait for the VM"
 
+# RUNNABLE and ALWAYS but the start operation still running: keep waiting until it is done, then succeed.
+grep -q 'sql operations list' "$tmp/wake.sh" || fail "the wait lost its operations check"
+rm -f "$tmp/pending"; FAKE_PENDING=2 run || { cat "$tmp/out"; fail "should succeed once the operation finishes"; }
+[ "$(grep -c 'sql operations list' "$tmp/calls")" -ge 3 ] || fail "stopped waiting while an operation was still running"
+rm -f "$tmp/pending"; FAKE_PENDING=99 run && fail "a start operation that never ends should fail"
+grep -q '::error::Cloud SQL x-stg-pg did not come up' "$tmp/out" || fail "no clear error for a stuck operation"
+rm -f "$tmp/pending"
+
 # A resource that never comes up: fails with a clear error, in bounded time.
 FAKE_DOWN=1 run && fail "a resource that stays down should fail"
 grep -q '::error::Cloud SQL x-stg-pg did not come up' "$tmp/out" || { cat "$tmp/out"; fail "no clear error"; }

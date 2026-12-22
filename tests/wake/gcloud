@@ -6,6 +6,9 @@ case "$1 $2 $3" in
   "scheduler jobs run") ;;
   "scheduler jobs describe") cat "$FAKE_DIR/uri-$4" ;;
   "sql instances describe") [ -n "${FAKE_DOWN:-}" ] && printf 'STOPPED\tNEVER\n' || printf 'RUNNABLE\tALWAYS\n' ;;
+  "sql operations list") # FAKE_PENDING=n: the first n listings still show a running operation
+    n=$(cat "$FAKE_DIR/pending" 2>/dev/null || echo "${FAKE_PENDING:-0}")
+    if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$FAKE_DIR/pending"; echo operation-1; fi ;;
   "compute instances describe") [ -n "${FAKE_DOWN:-}" ] && echo TERMINATED || echo RUNNING ;;
   *) echo "fake gcloud: unexpected $*" >&2; exit 2 ;;
 esac
