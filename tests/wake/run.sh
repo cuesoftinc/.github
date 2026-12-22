@@ -19,6 +19,12 @@ grep -q 'sleep "\$SETTLE"' "$tmp/wake.sh" || fail "the VM wait lost its settle p
 : > "$tmp/jobs"; run || fail "no jobs should succeed"
 grep -q 'scheduler jobs run' "$tmp/calls" && fail "ran a job in a project without any"
 
+# A list that fails (no permission, a timeout) stops the job: never "nothing to wake" and a blind deploy.
+printf 'x-stg-pg-office-start\n' > "$tmp/jobs"
+FAKE_LIST_FAILS=1 run && fail "a failed job list must fail the action"
+grep -q '::error::Could not list Cloud Scheduler jobs' "$tmp/out" || { cat "$tmp/out"; fail "no clear error for a failed list"; }
+grep -q 'nothing to wake' "$tmp/out" && fail "a failed list was read as nothing to wake"
+
 # One Cloud SQL job and one VM job: both run and both are waited for.
 printf 'x-stg-pg-office-start\nx-stg-valkey-office-start\nother-job\n' > "$tmp/jobs"
 echo 'https://sqladmin.googleapis.com/v1/projects/p/instances/x-stg-pg' > "$tmp/uri-x-stg-pg-office-start"
