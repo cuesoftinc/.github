@@ -1,0 +1,88 @@
+# Composite action: wake the stopped database and cache of a staging project before a release deploys to it.
+# Office hours stop them (weekdays 08:00-21:00 Africa/Lagos, cuesoft-iac#772); every one has a Cloud Scheduler job
+# named <resource>-office-start in us-central1 that starts it. Run after google-github-actions/auth. A project with
+# no such job is a no-op, and running it while everything is up changes nothing. Usage: docs/wake-staging.md
+name: wake staging
+description: Start a staging project's office-hours database and cache through their Scheduler jobs and wait until they serve.
+
+inputs:
+  project:
+    description: GCP project whose *-office-start Scheduler jobs (region us-central1) are run.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Start the project's office-hours resources and wait until they serve
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+      run: |
+        set -euo pipefail
+        LOCATION=us-central1
+        POLL="${WAKE_POLL_SECONDS:-10}"
+        LIMIT="${WAKE_LIMIT_SECONDS:-900}"
+        SETTLE="${WAKE_VM_SETTLE_SECONDS:-60}"
+        g() { timeout 120 gcloud "$@"; }
+
+        # The list on its own: if it fails (a missing permission, a timeout) the job stops here. Inside a pipeline with
+        # '|| true' a failed list read as "no jobs" and the release deployed against a stopped database.
+        if ! all=$(g scheduler jobs list --project "$PROJECT" --location "$LOCATION" --format='value(name)'); then
+          echo "::error::Could not list Cloud Scheduler jobs in $PROJECT, so it can't tell what to wake; not deploying blind."
+          exit 1
+        fi
+        names=$(printf '%s\n' "$all" | sed 's#.*/##' | grep -E -- '-office-start$' || true)
+        if [ -z "$names" ]; then
+          echo "No *-office-start jobs in $PROJECT; nothing to wake."
+          exit 0
+        fi
+
+        # Start everything first so the waits overlap.
+        for job in $names; do
+          echo "Running $job"
+          g scheduler jobs run "$job" --project "$PROJECT" --location "$LOCATION"
+        done
+
+        deadline=$(( $(date +%s) + LIMIT ))
+        wait_until() { # description, then a command that succeeds once the resource serves
+          local what=$1; shift
+          until "$@"; do
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::$what did not come up within $(( LIMIT / 60 )) minutes"
+              exit 1
+            fi
+            sleep "$POLL"
+          done
+          echo "$what is up."
+        }
+        # Up means RUNNABLE and ALWAYS and no operation still running: the start's UPDATE operation can run for minutes after the
+        # instance already reports RUNNABLE, and the instance is not usable until it ends. A failed call counts as not up yet.
+        sql_up() {
+          local state pending
+          state=$(g sql instances describe "$1" --project "$PROJECT" --format='value(state,settings.activationPolicy)' 2>/dev/null) || return 1
+          [ "$state" = "$(printf 'RUNNABLE\tALWAYS')" ] || return 1
+          pending=$(g sql operations list --instance "$1" --project "$PROJECT" --filter='status!=DONE' --format='value(name)' 2>/dev/null) || return 1
+          [ -z "$pending" ]
+        }
+        vm_up() { [ "$(g compute instances describe "$1" --zone "$2" --project "$PROJECT" --format='value(status)' 2>/dev/null || true)" = RUNNING ]; }
+
+        for job in $names; do
+          uri=$(g scheduler jobs describe "$job" --project "$PROJECT" --location "$LOCATION" --format='value(httpTarget.uri)')
+          case "$uri" in
+            *sqladmin.googleapis.com*)
+              instance=$(sed -E 's#.*/instances/([^/?]+).*#\1#' <<<"$uri")
+              wait_until "Cloud SQL $instance" sql_up "$instance"
+              ;;
+            *compute.googleapis.com*/instances/*)
+              zone=$(sed -E 's#.*/zones/([^/]+)/.*#\1#' <<<"$uri")
+              vm=$(sed -E 's#.*/instances/([^/?]+).*#\1#' <<<"$uri")
+              wait_until "VM $vm" vm_up "$vm" "$zone"
+              echo "Giving the service on $vm $SETTLE s to start."
+              sleep "$SETTLE"
+              ;;
+            *)
+              echo "::error::$job targets an address this action does not know how to wait for: $uri"
+              exit 1
+              ;;
+          esac
+        done

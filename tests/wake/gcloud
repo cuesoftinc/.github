@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Fake gcloud for tests/wake/run.sh. FAKE_DIR holds jobs (names), uri-<job> files and a calls log; FAKE_DOWN makes resources never come up.
+echo "$*" >> "$FAKE_DIR/calls"
+case "$1 $2 $3" in
+  "scheduler jobs list") [ -n "${FAKE_LIST_FAILS:-}" ] && { echo "PERMISSION_DENIED: cloudscheduler.jobs.list" >&2; exit 1; }
+    sed 's#^#projects/p/locations/us-central1/jobs/#' "$FAKE_DIR/jobs" ;;
+  "scheduler jobs run") ;;
+  "scheduler jobs describe") cat "$FAKE_DIR/uri-$4" ;;
+  "sql instances describe") [ -n "${FAKE_DOWN:-}" ] && printf 'STOPPED\tNEVER\n' || printf 'RUNNABLE\tALWAYS\n' ;;
+  "sql operations list") # FAKE_PENDING=n: the first n listings still show a running operation
+    n=$(cat "$FAKE_DIR/pending" 2>/dev/null || echo "${FAKE_PENDING:-0}")
+    if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$FAKE_DIR/pending"; echo operation-1; fi ;;
+  "compute instances describe") [ -n "${FAKE_DOWN:-}" ] && echo TERMINATED || echo RUNNING ;;
+  *) echo "fake gcloud: unexpected $*" >&2; exit 2 ;;
+esac
