@@ -100,6 +100,15 @@ jobs:
           REQUIRE_DEFAULT_BRANCH: ${{ inputs.require-default-branch }}
           WAIT_MINUTES: ${{ inputs.wait-minutes }}
           HISTORY: ${{ inputs.history }}
+          # Commits whose failed CI the history read excuses, one row each: repository, full 40-character sha, the
+          # last day it applies (YYYY-MM-DD, UTC), and why. The list lives in this file, so it is read at the ref the
+          # caller pinned and no caller can edit it; a row reaches callers only when v1 moves (the owner's decision).
+          # Only an exact repository and sha match excuses, and the released commit must still pass CI itself. A
+          # malformed or repeated row stops every guard; an expired row excuses nothing, so to end an excuse early set its
+          # date to yesterday rather than deleting the row (an older tag would still carry it). Lines starting with #
+          # are comments. Usage: docs/release-guard.md
+          EXCEPTIONS: |
+            cuesoftinc/apparule 0f775b216e4d5c4861088ca23b78fdab6a246a22 2027-01-31 pip-audit failed only on pillow GHSA-rr9w-vmjp-9cg9, published after the pull request passed; accepted in apparule#953
         shell: bash
         run: |
           set -euo pipefail
@@ -124,6 +133,22 @@ jobs:
           if [ "${#ci[@]}" -eq 0 ]; then echo "::error::release guard: ci-checks is empty"; exit 1; fi
           HISTORY=${HISTORY:-failures}
           case "$HISTORY" in strict|failures|off) ;; *) echo "::error::release guard: history must be strict, failures or off"; exit 1 ;; esac
+
+          # Read the exceptions: an exact repository and sha excuse that commit's failed history checks until the day ends.
+          today=$(date -u +%F); declare -A excuse=() expired=()
+          while IFS= read -r row; do
+            row=$(sed 's/^[[:space:]]*//;s/[[:space:]]*$//' <<<"$row"); [ -n "$row" ] && [[ "$row" != \#* ]] || continue
+            x_repo="" x_sha="" x_until="" x_reason=""; read -r x_repo x_sha x_until x_reason <<<"$row"
+            if ! [[ "$x_repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$x_sha" =~ ^[0-9a-f]{40}$ \
+              && "$x_until" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && -n "$x_reason" ]] \
+              || [ "$(date -u -d "$x_until" +%F 2>/dev/null)" != "$x_until" ]; then
+              echo "::error::release guard: malformed exception row (repository, full sha, YYYY-MM-DD, reason): $row"; exit 1
+            fi
+            if [ -n "${excuse[$x_repo $x_sha]+set}${expired[$x_repo $x_sha]+set}" ]; then
+              echo "::error::release guard: malformed exception rows: two for $x_repo $x_sha; keep one"; exit 1
+            fi
+            if [[ "$x_until" < "$today" ]]; then expired["$x_repo $x_sha"]=$x_until; else excuse["$x_repo $x_sha"]=$x_reason; fi
+          done <<<"${EXCEPTIONS:-}"
 
           ci_sha="$SHA"
           commit=$(gh api "repos/$REPO/commits/$SHA")
@@ -239,7 +264,7 @@ jobs:
           # commit that a later one papered over still shipped. A version-only [skip ci] commit is exempt, as above.
           history_check() {
             [ "$HISTORY" = off ] && return 0
-            local prev="" tag st c msg name s bad=() weak=() superseded_note=()
+            local prev="" tag st c msg name s bad=() weak=() superseded_note=() excused_note=()
             while read -r tag; do
               [ -n "$tag" ] || continue
               st=$(gh api "repos/$REPO/compare/$tag...$ci_sha" --jq .status) || continue
@@ -257,7 +282,12 @@ jobs:
                   pending:*) weak+=("$name on ${c:0:7} (${s#*:})") ;;
                   *)
                     if superseded "$c" "$name"; then superseded_note+=("${c:0:7}")
-                    else bad+=("$name on ${c:0:7} (${s#failed:})"); fi ;;
+                    elif [ -n "${excuse[$REPO $c]:-}" ]; then excused_note+=("$name on ${c:0:7}: ${excuse[$REPO $c]}")
+                    else
+                      [ -z "${expired[$REPO $c]:-}" ] \
+                        || echo "::warning::release guard: the exception for ${c:0:7} ended on ${expired[$REPO $c]} and excuses nothing"
+                      bad+=("$name on ${c:0:7} (${s#failed:})")
+                    fi ;;
                 esac
               done
             done < <(gh api "repos/$REPO/compare/$prev...$ci_sha" --jq '.commits[] | [.sha, (.commit.message | @base64)] | @tsv')
@@ -266,6 +296,7 @@ jobs:
               echo "::error::release guard: commits since $prev did not pass CI: $(IFS=';'; echo "${bad[*]}")"; exit 1
             fi
             [ "${#weak[@]}" -eq 0 ] || echo "::warning::release guard: unproven commits since $prev: $(IFS=';'; echo "${weak[*]}")"
+            [ "${#excused_note[@]}" -eq 0 ] || echo "::warning::release guard: excused by the pinned exceptions list: $(IFS=';'; echo "${excused_note[*]}")"
             [ "${#superseded_note[@]}" -eq 0 ] || echo "Runs cancelled by a newer push, contained in $ci_sha: $(printf '%s\n' "${superseded_note[@]}" | sort -u | tr '\n' ' ')"
             echo "Every commit since $prev passed CI."
           }

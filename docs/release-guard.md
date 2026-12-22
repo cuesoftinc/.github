@@ -13,6 +13,7 @@ Production must only ship what CI and staging have already proved. Branch protec
 4. Refuses a commit that is not on the default branch.
 
 5. Reads every commit between the previous release and this one (`history`). A check whose run was cancelled because a newer push overtook it (concurrency `cancel-in-progress`) passes. The newer push must be to the same branch, for a commit that contains this one, and must have started while the run ran. Nothing in the run may have failed, timed out or needed action, and every job it lost must have been cancelled only after that newer run started. The released commit contains that commit, and its CI has passed. A roll-up check such as `CI done` reports such a run as failure; that is allowed only for checks named in `ci-checks`, only when another job was cancelled, and only when it finished after the newer run started. A cancel by hand made after a newer push had started looks the same and passes. Any API error blocks. `failures` (the default) refuses any other failed, timed-out or cancelled check (a run cancelled by hand, for example) and warns on missing or unfinished runs; `strict` refuses those too; `off` reads only the released commit. Version-only `[skip ci]` release commits are exempt.
+6. Excuses an earlier commit's failed checks only through the exceptions list in `release-guard.yml` itself (`EXCEPTIONS`): one row per commit, with the repository, the full 40-character sha, the last day it applies (`YYYY-MM-DD`, UTC) and the reason. The list is part of the pinned guard, so a repository cannot add to it by editing its own files. A row reaches callers only when `v1` moves, which needs the owner's yes. Only an exact repository and sha match excuses a commit, and the released commit must still pass CI itself. A row excuses every failed check of that commit, not only the audit, so add one only after reading what failed. An expired row excuses nothing: to end an excuse early, set its date to yesterday rather than deleting the row, because an older tag would still carry it. A malformed or repeated row stops every guard, and `tests/guard/exceptions.sh` checks that the shipped list parses. Lines starting with `#` are comments. Callers must pin a release tag (the lint refuses `@main`), so a row merged here changes nothing until a tag moves. Use it only for a commit that can never go green again, such as one whose dependency audit failed on an advisory published after its pull request passed.
 
 It gives up after `wait-minutes` (default 45). The job runs on `runner`, else the org variable `CI_RUNNER`, else `ubuntu-latest`.
 
@@ -54,7 +55,7 @@ Run it locally with `python3 scripts/release_guard_lint.py <repo>/.github/workfl
 
 The lint fails on a directory with no workflow, since a lint that read nothing proved nothing.
 
-Test the lint itself with `tests/lint/run.sh`, and the guard with `tests/guard/retry.sh` and `tests/guard/history.sh`.
+Test the lint itself with `tests/lint/run.sh`, and the guard with `tests/guard/retry.sh`, `tests/guard/history.sh` and `tests/guard/exceptions.sh`.
 
 ## When a release is refused
 

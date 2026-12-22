@@ -38,6 +38,8 @@ jobs:
         run: tests/guard/retry.sh
       - name: Guard reads every commit since the last release
         run: tests/guard/history.sh
+      - name: Guard excuses only exact, current rows of its pinned exceptions list
+        run: tests/guard/exceptions.sh
       - name: Lint catches every fixture
         run: tests/lint/run.sh
       - name: Wake action waits, times out and never hangs a release
