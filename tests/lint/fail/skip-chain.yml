@@ -1,0 +1,35 @@
+# A run by hand finds the images already pushed: the build matrix is skipped, images carries on with !cancelled(),
+# but deploy has no if:, so its implicit success() sees the skipped build and deploy never runs.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  guard:
+    uses: cuesoftinc/.github/.github/workflows/release-guard.yml@v1
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    with:
+      ci-checks: build
+  build:
+    needs: guard
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - run: make image
+  images:
+    needs: [guard, build]
+    if: ${{ !cancelled() && needs.guard.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo images ready
+  deploy:
+    needs: [guard, images]
+    runs-on: ubuntu-latest
+    environment: Sandbox
+    steps:
+      - run: gcloud run deploy app --image app
