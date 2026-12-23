@@ -24,6 +24,7 @@ jobs:
   guard:
     uses: cuesoftinc/.github/.github/workflows/release-guard.yml@v1
     permissions:
+      actions: read
       checks: read
       contents: read
     with:
@@ -37,6 +38,8 @@ jobs:
     needs: guard
     # ...
 ```
+
+The guard job grants `actions: read`: the guard reads the run behind a cancelled check to tell a run superseded by a newer push from a real failure, and in a private repository the Actions API refuses that read without it. A caller must grant at least what the guard asks, or the run fails to start.
 
 Deploy jobs must build or check out exactly the commit the guard verified: `${{ needs.guard.outputs.sha }}` (the release tag's commit), never `main` or a `:latest` image.
 

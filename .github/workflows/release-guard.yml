@@ -73,7 +73,11 @@ on:
         description: The commit the guard verified. Deploy jobs must build or check out exactly this commit.
         value: ${{ jobs.guard.outputs.sha }}
 
+# actions: read lets the guard read the run behind a cancelled check (superseded below): without it the Actions API
+# answers 403 in a private repository and a run cancelled by a newer push is refused. A caller must grant at least
+# this, or the reusable workflow fails to start, so every caller grants actions: read before this reaches v1.
 permissions:
+  actions: read
   checks: read
   contents: read
 
