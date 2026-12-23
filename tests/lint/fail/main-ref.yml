@@ -6,6 +6,7 @@ jobs:
   guard:
     uses: cuesoftinc/.github/.github/workflows/release-guard.yml@main
     permissions:
+      actions: read
       checks: read
       contents: read
     with:

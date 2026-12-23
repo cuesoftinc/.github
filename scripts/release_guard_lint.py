@@ -12,7 +12,8 @@ cancelled() would run even when the guard fails, so it must need the guard
 directly and test needs.<guard>.result == 'success'.
 
 The guard must be called at a release tag (@v1, @v1.2, @v1.2.3), never @main: its exceptions list reaches callers
-only when a tag moves.
+only when a tag moves. The job that calls it must grant actions: read (the guard reads the run behind a cancelled
+check; a caller that grants less than the guard asks fails to start).
 A directory with no workflow fails: a lint that read nothing proved nothing. A workflow, or one job in it, that
 deploys nothing can opt out with a comment line:
   # release-guard: exempt <reason>
@@ -54,6 +55,10 @@ def needs_of(job):
     return [needs] if isinstance(needs, str) else list(needs)
 
 
+def grants_actions_read(perms):
+    return perms in ("read-all", "write-all") or (isinstance(perms, dict) and perms.get("actions") in ("read", "write"))
+
+
 def deploys(job, workflow_perms):
     if job.get("environment"):
         return "declares an environment"
@@ -86,6 +91,8 @@ def check(path):
     problems = [f"{path}: job '{n}' calls the release guard at '{ref}'; call it at a release tag such as @v1"
                 for n, ref in guarded_refs.items() if n not in guards]
     perms = doc.get("permissions")
+    problems += [f"{path}: job '{n}' calls the release guard without permissions actions: read; the guard needs it to "
+                 f"excuse a run cancelled by a newer push" for n in guarded_refs if not grants_actions_read(jobs[n].get("permissions", perms))]
     deploying = {n: r for n, j in jobs.items() if n not in guards and n not in exempt and (r := deploys(j, perms))}
     if not deploying:
         return problems
