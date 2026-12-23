@@ -41,6 +41,8 @@ jobs:
 
 The guard job grants `actions: read`: the guard reads the run behind a cancelled check to tell a run superseded by a newer push from a real failure, and in a private repository the Actions API refuses that read without it. A caller must grant at least what the guard asks, or the run fails to start.
 
+A run reads the caller's workflow file from its own commit, but resolves `@v1` when it starts, and a re-run resolves it again. So once `v1` asks for a permission, a release whose commit predates the caller granting it fails to start (`startup_failure`), and so does a re-run of any run made before that change; proved on a scratch ref on 23 Dec 2026 (start passed, re-run after the move failed to start, re-run after moving it back passed). To release such a commit, tag a commit that already grants the permission, or ask for `v1` to be put back for the one run.
+
 Deploy jobs must build or check out exactly the commit the guard verified: `${{ needs.guard.outputs.sha }}` (the release tag's commit), never `main` or a `:latest` image.
 
 Every job that declares an environment, requests an OIDC token (job or workflow level), pushes an image, or runs a rollout, publish or apply command must need `guard`, called at a release tag (`@v1`) or `@main`. A job whose `if:` uses `always()`, `failure()` or `cancelled()` must need `guard` directly and also test `needs.guard.result == 'success'`.
