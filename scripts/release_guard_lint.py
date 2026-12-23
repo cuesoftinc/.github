@@ -14,6 +14,9 @@ directly and test needs.<guard>.result == 'success'.
 The guard must be called at a release tag (@v1, @v1.2, @v1.2.3), never @main: its exceptions list reaches callers
 only when a tag moves. The job that calls it must grant actions: read (the guard reads the run behind a cancelled
 check; a caller that grants less than the guard asks fails to start).
+A deploying job with no status function in its `if:` below a job that carries on past a skipped job (always(),
+!cancelled()) never runs when that skip happens: its implicit success() sees the skipped job, however far up.
+Such a job must say when it runs: if: ${{ !cancelled() && needs.<guard>.result == 'success' && ... }}.
 A directory with no workflow fails: a lint that read nothing proved nothing. A workflow, or one job in it, that
 deploys nothing can opt out with a comment line:
   # release-guard: exempt <reason>
@@ -102,12 +105,29 @@ def check(path):
     def reaches(name, seen=()):
         return name in guards or any(reaches(n, seen + (name,)) for n in needs_of(jobs.get(name, {})) if n not in seen)
 
+    def carries_on(name):
+        # Jobs upstream of name (any depth) whose if: carries on past a skipped or failed job.
+        seen, stack, found = set(), list(needs_of(jobs.get(name, {}))), set()
+        while stack:
+            n = stack.pop()
+            if n in seen or not isinstance(jobs.get(n), dict):
+                continue
+            seen.add(n)
+            if STATUS_FN.search(str(jobs[n].get("if", ""))):
+                found.add(n)
+            stack += needs_of(jobs[n])
+        return found
+
     for name, reason in deploying.items():
         job = jobs[name]
         if not reaches(name):
             problems.append(f"{path}: job '{name}' {reason} but does not need the release guard")
             continue
         cond = str(job.get("if", ""))
+        if not STATUS_FN.search(cond) and (carry := sorted(carries_on(name))):
+            problems.append(f"{path}: job '{name}' {reason} but has no status function in its if:, so it is skipped "
+                            f"whenever a job before {', '.join(carry)} is skipped (e.g. a build matrix with nothing to "
+                            f"build); add if: ${{{{ !cancelled() && needs.<guard>.result == 'success' && ... }}}}")
         if STATUS_FN.search(cond):
             direct = [g for g in guards if g in needs_of(job)]
             guarded = any(re.search(rf"needs\.{re.escape(g)}\.result\s*==\s*'success'", cond) for g in direct)

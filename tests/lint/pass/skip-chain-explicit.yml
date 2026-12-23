@@ -1,0 +1,35 @@
+# The same chain with deploy's if: explicit: it runs whenever the guard and images succeeded.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  guard:
+    uses: cuesoftinc/.github/.github/workflows/release-guard.yml@v1
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    with:
+      ci-checks: build
+  build:
+    needs: guard
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - run: make image
+  images:
+    needs: [guard, build]
+    if: ${{ !cancelled() && needs.guard.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo images ready
+  deploy:
+    needs: [guard, images]
+    if: ${{ !cancelled() && needs.guard.result == 'success' && needs.images.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: Sandbox
+    steps:
+      - run: gcloud run deploy app --image app

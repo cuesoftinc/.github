@@ -45,7 +45,7 @@ A run reads the caller's workflow file from its own commit, but resolves `@v1` w
 
 Deploy jobs must build or check out exactly the commit the guard verified: `${{ needs.guard.outputs.sha }}` (the release tag's commit), never `main` or a `:latest` image.
 
-Every job that declares an environment, requests an OIDC token (job or workflow level), pushes an image, or runs a rollout, publish or apply command must need `guard`, called at a release tag (`@v1`) or `@main`. A job whose `if:` uses `always()`, `failure()` or `cancelled()` must need `guard` directly and also test `needs.guard.result == 'success'`.
+Every job that declares an environment, requests an OIDC token (job or workflow level), pushes an image, or runs a rollout, publish or apply command must need `guard`, called at a release tag (`@v1`) or `@main`. A job whose `if:` uses `always()`, `failure()` or `cancelled()` must need `guard` directly and also test `needs.guard.result == 'success'`. A deploying job below a job that carries on past a skip (`always()` or `!cancelled()`, such as an `images` job after a build matrix that had nothing to build) must say when it runs, for example `if: ${{ !cancelled() && needs.guard.result == 'success' && needs.images.result == 'success' }}`: with no `if:`, its implicit `success()` sees the skipped job however far up, and the job never runs (a release run by hand found its images already pushed and deployed nothing).
 
 ## The check that fails the build
 
