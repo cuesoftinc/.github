@@ -47,7 +47,7 @@ HOSTED = re.compile(
 )
 # Read for the runner rule only, so the guard rule asks nothing new of a repository.
 RUNNER_SHIP = re.compile(
-    r"gh release (upload|edit)|action-gh-release|gcloud (alpha|beta) (run|functions) |gcloud builds submit"
+    r"gh release (upload|edit)|action-gh-release|gcloud (alpha|beta) (run|functions)( jobs| services)? (deploy|update|replace)|gcloud builds submit"
     r"|(terraform|tofu) apply|wrangler (deploy|publish)|twine upload|gh-action-pypi-publish"
 )
 EXEMPT = re.compile(r"^#\s*release-guard:\s*exempt\s+\S", re.M)  # top-level comment only
@@ -74,6 +74,11 @@ def grants_actions_read(perms):
     return perms in ("read-all", "write-all") or (isinstance(perms, dict) and perms.get("actions") in ("read", "write"))
 
 
+def steps_text(job):
+    """The steps as text, with continued lines joined and runs of spaces collapsed."""
+    return re.sub(r"[ \t]+", " ", re.sub(r"\\\s*\n\s*", " ", yaml.safe_dump(job.get("steps") or [], width=10**6, default_style="|")))
+
+
 def deploys(job, workflow_perms):
     if job.get("environment"):
         return "declares an environment"
@@ -84,7 +89,7 @@ def deploys(job, workflow_perms):
         push = str((step.get("with") or {}).get("push", "")).strip().lower()
         if uses.startswith("docker/build-push-action") and push not in ("", "false"):
             return "pushes an image with docker/build-push-action"
-    text = re.sub(r"[ \t]+", " ", re.sub(r"\\\s*\n\s*", " ", yaml.safe_dump(job.get("steps") or [], width=10**6, default_style="|")))
+    text = steps_text(job)
     if job.get("uses") and job.get("secrets"):
         return f"calls {job['uses']} with secrets"
     match = SHIP.search(text)
@@ -103,7 +108,7 @@ def runner_problems(path, doc, jobs):
         if "runs-on" not in job:
             continue  # a called workflow names its own runner
         reason = deploys(job, doc.get("permissions"))
-        if not reason and (match := RUNNER_SHIP.search(yaml.safe_dump(job.get("steps") or [], width=10**6))):
+        if not reason and (match := RUNNER_SHIP.search(steps_text(job))):
             reason = f"runs '{match.group(0).strip()}'"
         if not reason and starts_on_release(doc):
             reason = "is part of a release workflow"
