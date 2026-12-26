@@ -1,0 +1,8 @@
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  build:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - run: ./build.sh

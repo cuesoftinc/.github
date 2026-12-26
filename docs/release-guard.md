@@ -58,6 +58,8 @@ Add this job to the repository's CI workflow so a deploying job without the guar
 
 Run it locally with `python3 scripts/release_guard_lint.py <repo>/.github/workflows`. A workflow that deploys nothing can opt out with a comment line `# release-guard: exempt <reason>`; one job with `# release-guard: exempt-job <job-id> <reason>`.
 
+A job that deploys, and every job of a workflow that a release or a pushed tag starts, must also name a GitHub-hosted runner (`runs-on: ubuntu-latest`), never `vars.CI_RUNNER`, another expression or a self-hosted label: a runner that can stop at any moment must not carry a release. Other jobs may use the variable. An `exempt-job` line excuses a job from the guard, not from this.
+
 The lint fails on a directory with no workflow, since a lint that read nothing proved nothing.
 
 Test the lint itself with `tests/lint/run.sh`, and the guard with `tests/guard/retry.sh`, `tests/guard/history.sh` and `tests/guard/exceptions.sh`.
