@@ -17,6 +17,10 @@ check; a caller that grants less than the guard asks fails to start).
 A deploying job with no status function in its `if:` below a job that carries on past a skipped job (always(),
 !cancelled()) never runs when that skip happens: its implicit success() sees the skipped job, however far up.
 Such a job must say when it runs: if: ${{ !cancelled() && needs.<guard>.result == 'success' && ... }}.
+A deploying job, and every job of a workflow that a release or a pushed tag starts, must name a GitHub-hosted runner in
+runs-on (ubuntu-latest, macos-15, ...), never an expression such as vars.CI_RUNNER or a self-hosted label: a runner that
+can stop at any moment must not carry a release. A job exempt from the guard (exempt-job) must still do so; a whole
+workflow that deploys nothing (exempt) need not.
 A directory with no workflow fails: a lint that read nothing proved nothing. A workflow, or one job in it, that
 deploys nothing can opt out with a comment line:
   # release-guard: exempt <reason>
@@ -38,6 +42,14 @@ SHIP = re.compile(
     r"|actions/deploy-pages|deploy-cloudrun|action-hosting-deploy|upload-google-play|docker push|docker buildx build\b.*--push|gh release create"
 )
 STATUS_FN = re.compile(r"\b(always|failure|cancelled)\s*\(")
+HOSTED = re.compile(
+    r"^(ubuntu-(latest|slim|\d\d\.\d\d)(-arm)?|windows-(latest|\d{4}|11-arm)(-vs\d{4})?|(macos|xcode)-(latest|\d+)(-(intel|large|xlarge))?)$"
+)
+# Read for the runner rule only, so the guard rule asks nothing new of a repository.
+RUNNER_SHIP = re.compile(
+    r"gh release (upload|edit)|action-gh-release|gcloud (alpha|beta) (run|functions)( jobs| services)? (deploy|update|replace)|gcloud builds submit"
+    r"|(terraform|tofu) apply|wrangler (deploy|publish)|twine upload|gh-action-pypi-publish"
+)
 EXEMPT = re.compile(r"^#\s*release-guard:\s*exempt\s+\S", re.M)  # top-level comment only
 EXEMPT_JOB = re.compile(r"^ {0,2}#\s*release-guard:\s*exempt-job\s+(\S+)\s+\S", re.M)  # top or jobs level
 
@@ -62,6 +74,11 @@ def grants_actions_read(perms):
     return perms in ("read-all", "write-all") or (isinstance(perms, dict) and perms.get("actions") in ("read", "write"))
 
 
+def steps_text(job):
+    """The steps as text, with continued lines joined and runs of spaces collapsed."""
+    return re.sub(r"[ \t]+", " ", re.sub(r"\\\s*\n\s*", " ", yaml.safe_dump(job.get("steps") or [], width=10**6, default_style="|")))
+
+
 def deploys(job, workflow_perms):
     if job.get("environment"):
         return "declares an environment"
@@ -72,11 +89,36 @@ def deploys(job, workflow_perms):
         push = str((step.get("with") or {}).get("push", "")).strip().lower()
         if uses.startswith("docker/build-push-action") and push not in ("", "false"):
             return "pushes an image with docker/build-push-action"
-    text = re.sub(r"[ \t]+", " ", re.sub(r"\\\s*\n\s*", " ", yaml.safe_dump(job.get("steps") or [], width=10**6, default_style="|")))
+    text = steps_text(job)
     if job.get("uses") and job.get("secrets"):
         return f"calls {job['uses']} with secrets"
     match = SHIP.search(text)
     return f"runs '{match.group(0)}'" if match else None
+
+
+def starts_on_release(doc):
+    on = doc.get("on", doc.get(True))
+    push = on.get("push") if isinstance(on, dict) else None
+    return "release" in triggers(doc) or (isinstance(push, dict) and bool(push.get("tags")))
+
+
+def runner_problems(path, doc, jobs):
+    problems = []
+    for name, job in jobs.items():
+        if "runs-on" not in job:
+            continue  # a called workflow names its own runner
+        reason = deploys(job, doc.get("permissions"))
+        if not reason and (match := RUNNER_SHIP.search(steps_text(job))):
+            reason = f"runs '{match.group(0).strip()}'"
+        if not reason and starts_on_release(doc):
+            reason = "is part of a release workflow"
+        runs_on = job["runs-on"]
+        labels = [runs_on] if isinstance(runs_on, str) else runs_on
+        hosted = isinstance(labels, list) and labels and all(HOSTED.match(str(label)) for label in labels)
+        if reason and not hosted:
+            problems.append(f"{path}: job '{name}' {reason} but runs on {runs_on!r}; name a GitHub-hosted runner such as "
+                            f"ubuntu-latest, because a runner that can stop at any moment must not carry a release")
+    return problems
 
 
 def check(path):
@@ -87,6 +129,10 @@ def check(path):
     if triggers(doc) <= {"pull_request", "pull_request_target", "merge_group"}:
         return []
     jobs = doc.get("jobs") or {}
+    return runner_problems(path, doc, jobs) + guard_problems(path, text, doc, jobs)
+
+
+def guard_problems(path, text, doc, jobs):
     exempt = set(EXEMPT_JOB.findall(text))
     uses = {n: str(j.get("uses", "")) for n, j in jobs.items()}
     guarded_refs = {n: u.split("@", 1)[1] for n, u in uses.items() if u.startswith(GUARD_PATH + "@")}
@@ -149,7 +195,7 @@ def main():
     if problems:
         print(f"release guard lint: {len(problems)} problem(s) in {root}")
         return 1
-    print(f"release guard lint: {len(files)} workflow(s) checked, every deploying job waits for the release guard")
+    print(f"release guard lint: {len(files)} workflow(s) checked, every deploying job waits for the release guard on a GitHub-hosted runner")
     return 0
 
 

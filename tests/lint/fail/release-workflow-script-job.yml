@@ -1,0 +1,15 @@
+on:
+  release:
+    types: [released]
+jobs:
+  guard:
+    uses: cuesoftinc/.github/.github/workflows/release-guard.yml@v1
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+  attach:
+    needs: guard
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - run: ./attach-files.sh

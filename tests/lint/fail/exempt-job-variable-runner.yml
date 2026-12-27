@@ -1,0 +1,8 @@
+on: workflow_dispatch
+jobs:
+  # release-guard: exempt-job sync it deploys nothing new
+  sync:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    environment: Staging
+    steps:
+      - run: ./sync.sh

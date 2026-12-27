@@ -1,0 +1,8 @@
+on: workflow_dispatch
+jobs:
+  attach:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - run: |
+          gh release \
+            upload v1 files.zip
