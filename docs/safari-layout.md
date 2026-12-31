@@ -34,7 +34,7 @@ jobs:
       - uses: cuesoftinc/.github/.github/actions/safari-layout@<full commit> # safari-layout
 ```
 
-Name the action by its full commit. The `v1` tag belongs to the release guard and does not move for this check. The site needs `@playwright/test` or `playwright`. Inputs: `start` (default `npm start`), `url` (default `http://127.0.0.1:3000`) `pages` (paths, instead of the sitemap) and `also` (paths beside the sitemap). A sitemap usually leaves out the sign-in, thank-you and error pages: name them under `also`. A page that answers with an error status fails, so an error page is named only when it has an address that answers.
+Name the action by its full commit. The `v1` tag belongs to the release guard and does not move for this check. The site needs `@playwright/test` or `playwright`. Inputs: `start` (default `npm start`), `url` (default `http://127.0.0.1:3000`) `pages` (paths, instead of the sitemap) and `also` (paths beside the sitemap). A sitemap usually leaves out the sign-in and thank-you pages: name them under `also`. With the sitemap the check also opens an address that does not exist, to see the site's own not-found page; only that page may answer 404.
 
 Every picture is kept with the run for 14 days as `layout-pictures`.
 

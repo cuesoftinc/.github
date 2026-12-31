@@ -13,6 +13,8 @@ const ALSO = paths(process.env.LAYOUT_ALSO);
 const PICTURES = process.env.LAYOUT_PICTURES || 'layout-pictures';
 const WORKERS = Number(process.env.LAYOUT_WORKERS || 4);
 const PAGE_LIMIT = 90_000;
+// The site's own page for an address that does not exist. It is the one page that may answer 404.
+const NOT_FOUND = '/no-such-page-for-the-layout-check';
 const SIZES = [[1366, 1024], [1180, 820], [1133, 744], [1024, 768], [820, 1180], [768, 1024], [390, 844], [360, 740]];
 const TURN = [[1180, 820], [820, 1180]];
 
@@ -99,7 +101,7 @@ async function look(browser, place, sizes, label) {
       return route.fulfill({ response: answer, headers });
     });
     const answer = await page.goto(place, { waitUntil: 'load', timeout: 45_000 });
-    if (!answer || answer.status() >= 400) return [`answered ${answer?.status() ?? 'nothing'}`];
+    if (!answer || (answer.status() >= 400 && !(place === NOT_FOUND && answer.status() === 404))) return [`answered ${answer?.status() ?? 'nothing'}`];
     await settle(page);
     for (const [nextWidth, nextHeight] of sizes.slice(1)) {
       await page.setViewportSize({ width: nextWidth, height: nextHeight });
@@ -138,8 +140,8 @@ const inTime = (work) => {
 async function main() {
   await reachable();
   const listed = PAGES.length ? PAGES : onePerType(await sitemap(`${BASE}/sitemap.xml`));
-  const places = [...new Set([...listed, ...ALSO])];
-  if (places.length === 0) throw new Error('There is no page to look at: the sitemap is empty.');
+  if (listed.length === 0) throw new Error('There is no page to look at: the sitemap is empty.');
+  const places = [...new Set([...listed, ...ALSO, ...(PAGES.length ? [] : [NOT_FOUND])])];
   mkdirSync(PICTURES, { recursive: true });
   const jobs = places.flatMap((place) => [
     ...SIZES.map((size) => ({ place, sizes: [size], label: size.join('x') })),

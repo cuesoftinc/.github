@@ -38,9 +38,10 @@ const server = createServer(async (request, response) => {
     const places = ['/clean', '/shop/one', '/shop/two', '/shop/three'];
     return response.end(`<urlset>${places.map((one) => `<url><loc>https://site.example${one}</loc></url>`).join('')}</urlset>`);
   }
-  const file = place.startsWith('/shop/') ? 'clean' : place.slice(1);
+  const missing = place === '/no-such-page-for-the-layout-check';
+  const file = missing || place.startsWith('/shop/') ? 'clean' : place.slice(1);
   const page = /^[\w-]+$/.test(file) ? await readFile(new URL(`${file}.html`, folder)).catch(() => null) : null;
-  response.writeHead(page || place === '/' ? 200 : 404, {
+  response.writeHead(!missing && (page || place === '/') ? 200 : 404, {
     'content-type': 'text/html',
     'content-security-policy': "default-src * 'unsafe-inline'; upgrade-insecure-requests",
   });
@@ -73,7 +74,7 @@ const work = async () => {
 await Promise.all([work(), work(), work()]);
 // Without a list the pages come from the sitemap, one of each type.
 const { code, text } = await run('', '/clean /ratio-own');
-say(code === 0 && text.includes('3 pages, 27 looks, 0 with faults'), 'one page of each type from the sitemap, and the pages named beside it', text);
+say(code === 0 && text.includes('4 pages, 36 looks, 0 with faults'), 'one page of each type from the sitemap, the pages named beside it, and the not-found page', text);
 say(arrived.length === 0, 'no script and no visit reaches another address', arrived.join(' '));
 server.close();
 other.close();
