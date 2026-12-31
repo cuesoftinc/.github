@@ -8,6 +8,7 @@ const CHECK = fileURLToPath(new URL('../../.github/actions/safari-layout/check.m
 const folder = new URL('./pages/', import.meta.url);
 const EXPECTED = {
   '/clean': [],
+  '/follows-scroll': [],
   '/ratio-min-height': [/ at 820x1180: .*wider than its column/, / at 390x844: .*wider than its column/],
   '/ratio-margin-grid': [/ at 1133x744: .*wider than its column/, / at 1024x768: .*wider than its column/],
   '/ratio-cut': [/ at 1024x768: .*wider than its place/, / at 820x1180: .*wider than its place/, / at 768x1024: .*wider than its place/],
