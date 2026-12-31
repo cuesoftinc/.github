@@ -83,6 +83,26 @@
     if (over > LIMIT) found.add(`${name(one)} is ${over.toFixed(1)} px wider than its column in ${name(parent)}`);
   }
 
+  // A fixed shape with a height limit must still fill its column. Without its shape a part that has no width of its own
+  // does; when the two widths differ, the height limit has set the width. This also finds a part its parent cuts off.
+  for (const one of all) {
+    const { aspectRatio, minHeight, maxHeight } = style(one);
+    if (aspectRatio === 'auto' || (px(minHeight) === 0 && maxHeight === 'none') || !inFlow(one) || !seen(one)) continue;
+    const parent = parentOf(one);
+    const { display, flexDirection } = style(parent);
+    if (!/^(block|flow-root|list-item|grid)$/.test(display) && !(display === 'flex' && flexDirection.startsWith('column'))) continue;
+    const mine = box(one).width;
+    const before = one.getAttribute('style');
+    one.style.setProperty('transition', 'none', 'important');
+    one.style.setProperty('aspect-ratio', 'auto', 'important');
+    const plain = box(one).width;
+    if (before === null) one.removeAttribute('style');
+    else one.setAttribute('style', before);
+    const over = mine - plain;
+    if (Math.abs(over) > LIMIT)
+      found.add(`${name(one)} is ${Math.abs(over).toFixed(1)} px ${over > 0 ? 'wider' : 'narrower'} than its place: its height limit sets its width`);
+  }
+
   // What a person sees of a part: cut by every parent that hides what sticks out.
   const visibleBox = (one) => {
     let { left, top, right, bottom } = box(one);

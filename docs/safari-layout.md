@@ -4,14 +4,14 @@ Safari works out some sizes in another way than Chrome does, so a page that is r
 
 ## What it does
 
-It takes one page of each type from the site's sitemap: `/about` is a page of its own, `/news/a` and `/news/b` are one type. Each page is opened fresh at 1133x744, 1024x768, 1180x820, 820x1180 and 390x844, and once more at 1180x820 and then turned upright. It fails on:
+It takes one page of each type from the site's sitemap: `/about` is a page of its own, `/news/a` and `/news/b` are one type. Each page is opened fresh at 1366x1024, 1180x820, 1133x744, 1024x768, 820x1180, 768x1024 and 390x844, and once more at 1180x820 and then turned upright. It fails on:
 
-1. a part wider than its own column;
+1. a part wider than its own column, or a part with a fixed shape whose height limit makes it wider or narrower than its place, also when its parent cuts it off;
 2. two pictures or cards of the page's flow that lie over each other;
 3. a page that scrolls sideways;
 4. a page that does not answer, has no styles, or is not finished after 90 seconds.
 
-There is no second try. What is moved on purpose is left out: a part out of the flow, a negative margin, an offset, a transform, two parts given the same place in a grid, and what a parent cuts off. It sends nothing: every request that is not a read is stopped.
+There is no second try. What is moved on purpose is left out: a part out of the flow, a negative margin, an offset, a transform, two parts given the same place in a grid, and what a parent cuts off. Nothing is posted, and from other addresses it reads only styles, fonts and pictures: no script from outside runs, so no visit counter does. A counter made as a picture would still be read.
 
 ## Using it
 
@@ -44,4 +44,4 @@ It is WebKit on Linux, not an iPad: no touch, no on-screen keyboard. It measures
 
 ## Checks
 
-`tests/safari-layout/run.mjs` (run by CI) runs the real check on pages with one planted fault each, on a clean page full of overlaps made on purpose, on a missing page, and on a sitemap. Two of the pages are right in Chrome and wrong in Safari: a fixed shape with a minimum height, and a fixed shape with a margin inside a grid.
+`tests/safari-layout/run.mjs` (run by CI) runs the real check on pages with one planted fault each, on a clean page full of overlaps made on purpose, on a missing page, and on a sitemap. It plants a fixed shape with a minimum height, with a margin inside a grid, cut off by its card, and narrower than its card, and one fault on the largest iPad only.

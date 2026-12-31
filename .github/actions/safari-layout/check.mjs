@@ -11,7 +11,7 @@ const PAGES = (process.env.LAYOUT_PAGES ?? '').split(/\s+/).filter(Boolean);
 const PICTURES = process.env.LAYOUT_PICTURES || 'layout-pictures';
 const WORKERS = Number(process.env.LAYOUT_WORKERS || 4);
 const PAGE_LIMIT = 90_000;
-const SIZES = [[1133, 744], [1024, 768], [1180, 820], [820, 1180], [390, 844]];
+const SIZES = [[1366, 1024], [1180, 820], [1133, 744], [1024, 768], [820, 1180], [768, 1024], [390, 844]];
 const TURN = [[1180, 820], [820, 1180]];
 
 // The browser package is the site's own, so its version is the site's too.
@@ -84,9 +84,11 @@ async function look(browser, place, sizes, label) {
     const local = new URL(BASE).protocol === 'http:';
     await page.route('**/*', async (route) => {
       const request = route.request();
-      // Nothing is ever sent: no form, no count of a visit.
+      // Nothing is posted, and from other addresses only what a page is drawn with is read: no script, so no visit counter.
       if (!['GET', 'HEAD'].includes(request.method())) return route.abort();
-      if (!local || !request.isNavigationRequest() || new URL(request.url()).origin !== BASE) return route.continue();
+      const outside = new URL(request.url()).origin !== new URL(BASE).origin;
+      if (outside && !['stylesheet', 'font', 'image'].includes(request.resourceType())) return route.abort();
+      if (!local || !request.isNavigationRequest() || outside) return route.continue();
       // A site asks for https. Its test address has none, and Safari's engine would then load no styles at all.
       const answer = await route.fetch();
       const headers = answer.headers();

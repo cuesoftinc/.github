@@ -10,6 +10,10 @@ const EXPECTED = {
   '/clean': [],
   '/ratio-min-height': [/ at 820x1180: .*wider than its column/, / at 390x844: .*wider than its column/],
   '/ratio-margin-grid': [/ at 1133x744: .*wider than its column/, / at 1024x768: .*wider than its column/],
+  '/ratio-cut': [/ at 1024x768: .*wider than its place/, / at 820x1180: .*wider than its place/, / at 768x1024: .*wider than its place/],
+  '/ratio-narrow': [/ at 820x1180: .*narrower than its place/, / at 1180x820: .*narrower than its place/],
+  '/only-1366': [/ at 1366x1024: .*(sideways|wider)/],
+  '/outside': [],
   '/crossing': [/ at 1133x744: .*lie over each other/, / at 390x844: .*lie over each other/],
   '/sideways': [/ at 1133x744: the page scrolls sideways/, / at 390x844: the page scrolls sideways/],
   '/turned': [/ at turned-upright: .*(sideways|wider)/],
@@ -17,7 +21,15 @@ const EXPECTED = {
   '/gone': [/ at 1133x744: answered 404/],
 };
 // These may only be found where they are.
-const SILENT = { '/turned': / at \d+x\d+:/ };
+const SILENT = { '/turned': / at \d+x\d+:/, '/only-1366': / at (?!1366)/ };
+
+// Another address: nothing may arrive here.
+const arrived = [];
+const other = createServer((request, response) => {
+  arrived.push(request.url);
+  response.end();
+});
+await new Promise((done) => other.listen(0, '127.0.0.1', done));
 
 const server = createServer(async (request, response) => {
   const place = new URL(request.url, 'http://local').pathname;
@@ -29,9 +41,9 @@ const server = createServer(async (request, response) => {
   const page = /^[\w-]+$/.test(file) ? await readFile(new URL(`${file}.html`, folder)).catch(() => null) : null;
   response.writeHead(page || place === '/' ? 200 : 404, {
     'content-type': 'text/html',
-    'content-security-policy': "default-src 'self' 'unsafe-inline'; upgrade-insecure-requests",
+    'content-security-policy': "default-src * 'unsafe-inline'; upgrade-insecure-requests",
   });
-  response.end(page ?? 'nothing');
+  response.end(page ? String(page).replaceAll('OUTSIDE', `http://127.0.0.1:${other.address().port}`) : 'nothing');
 });
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
 const url = `http://127.0.0.1:${server.address().port}`;
@@ -54,6 +66,8 @@ for (const [place, wanted] of Object.entries(EXPECTED)) {
 }
 // Without a list the pages come from the sitemap, one of each type.
 const { code, text } = await run('');
-say(code === 0 && text.includes('2 pages, 12 looks, 0 with faults'), 'one page of each type from the sitemap', text);
+say(code === 0 && text.includes('2 pages, 16 looks, 0 with faults'), 'one page of each type from the sitemap', text);
+say(arrived.length === 0, 'no script and no visit reaches another address', arrived.join(' '));
 server.close();
+other.close();
 process.exit(bad ? 1 : 0);
