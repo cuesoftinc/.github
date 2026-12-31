@@ -13,6 +13,9 @@ inputs:
   pages:
     description: Paths to look at, apart by spaces or lines. Empty takes one page of each type from the site's sitemap.
     default: ''
+  also:
+    description: Paths to look at as well, apart by spaces or lines, that the sitemap leaves out, such as the sign-in page.
+    default: ''
 
 runs:
   using: composite
@@ -26,6 +29,7 @@ runs:
         LAYOUT_START: ${{ inputs.start }}
         LAYOUT_URL: ${{ inputs.url }}
         LAYOUT_PAGES: ${{ inputs.pages }}
+        LAYOUT_ALSO: ${{ inputs.also }}
         LAYOUT_PICTURES: ${{ runner.temp }}/layout-pictures
       run: node "$GITHUB_ACTION_PATH/check.mjs"
     - name: Keep the pictures
