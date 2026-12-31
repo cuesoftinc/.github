@@ -35,26 +35,28 @@
 
   // The columns of a grid as pairs of edges, or null when they can't be read off.
   const columnsOf = (grid) => {
-    const { gridTemplateColumns, columnGap, justifyContent, direction, paddingLeft, borderLeftWidth } = style(grid);
+    const { gridTemplateColumns, columnGap, justifyContent, direction, paddingLeft, paddingRight, borderLeftWidth } = style(grid);
     if (direction !== 'ltr' || !/^(normal|start|flex-start|left|stretch)$/.test(justifyContent)) return null;
     const widths = gridTemplateColumns.split(' ').map(Number.parseFloat);
     if (widths.some(Number.isNaN)) return null;
+    const inner = grid.clientWidth - px(paddingLeft) - px(paddingRight);
+    const gap = columnGap.endsWith('%') ? (px(columnGap) / 100) * inner : px(columnGap);
     let left = box(grid).left + px(borderLeftWidth) + px(paddingLeft) - grid.scrollLeft;
     return widths.map((width) => {
       const column = [left, left + width];
-      left += width + px(columnGap);
+      left += width + gap;
       return column;
     });
   };
+  // The right edge of the last column a part stands in; undefined when its place has a name and can't be read off.
   const columnRight = (one, columns) => {
-    const { gridColumnStart, gridColumnEnd, marginLeft } = style(one);
-    const first = /^\d+$/.test(gridColumnStart)
-      ? Number(gridColumnStart) - 1
-      : columns.findLastIndex(([left]) => left <= box(one).left - px(marginLeft) + LIMIT);
-    const last = /^\d+$/.test(gridColumnEnd)
-      ? Number(gridColumnEnd) - 2
-      : first + Number(/span (\d+)/.exec(`${gridColumnStart} ${gridColumnEnd}`)?.[1] ?? 1) - 1;
-    return columns[last]?.[1];
+    const { gridColumnStart: start, gridColumnEnd: end, marginLeft } = style(one);
+    const line = (value) => (/^-?\d+$/.test(value) ? (Number(value) < 0 ? columns.length + 1 + Number(value) : Number(value) - 1) : null);
+    if (line(end) !== null) return columns[line(end) - 1]?.[1];
+    if (![start, end].every((value) => /^(auto|-?\d+|span \d+)$/.test(value))) return undefined;
+    const first = line(start) ?? columns.findLastIndex(([left]) => left <= box(one).left - px(marginLeft) + LIMIT);
+    const wide = Number(/span (\d+)/.exec(`${start} ${end}`)?.[1] ?? 1);
+    return columns[first + wide - 1]?.[1];
   };
 
   const all = [...document.body.querySelectorAll('*')].filter((one) => !one.parentElement.closest('svg'));
