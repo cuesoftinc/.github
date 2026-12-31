@@ -46,3 +46,21 @@ jobs:
         run: tests/wake/run.sh
       - name: This repository's own workflows pass the lint
         run: python scripts/release_guard_lint.py .github/workflows
+
+  safari-layout:
+    name: safari layout · verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install Safari's engine
+        run: |
+          npm install --no-save --no-audit --no-fund --ignore-scripts playwright@1.66.1
+          npx playwright install --with-deps webkit
+      - name: The check finds every planted fault and nothing on a clean page
+        run: node tests/safari-layout/run.mjs
