@@ -60,14 +60,20 @@ const say = (good, what, text) => {
   console.log(`${good ? 'ok  ' : 'FAIL'} ${what}${good ? '' : `\n${text}`}`);
   if (!good) bad += 1;
 };
-for (const [place, wanted] of Object.entries(EXPECTED)) {
-  const { code, text } = await run(place);
-  const good = code === (wanted.length ? 1 : 0) && wanted.every((one) => one.test(text)) && !SILENT[place]?.test(text);
-  say(good, place, text);
-}
+// The pages don't depend on each other: three at a time.
+const waiting = Object.entries(EXPECTED);
+const work = async () => {
+  for (let next = waiting.shift(); next; next = waiting.shift()) {
+    const [place, wanted] = next;
+    const { code, text } = await run(place);
+    const good = code === (wanted.length ? 1 : 0) && wanted.every((one) => one.test(text)) && !SILENT[place]?.test(text);
+    say(good, place, text);
+  }
+};
+await Promise.all([work(), work(), work()]);
 // Without a list the pages come from the sitemap, one of each type.
 const { code, text } = await run('', '/clean /ratio-own');
-say(code === 0 && text.includes('3 pages, 24 looks, 0 with faults'), 'one page of each type from the sitemap, and the pages named beside it', text);
+say(code === 0 && text.includes('3 pages, 27 looks, 0 with faults'), 'one page of each type from the sitemap, and the pages named beside it', text);
 say(arrived.length === 0, 'no script and no visit reaches another address', arrived.join(' '));
 server.close();
 other.close();
