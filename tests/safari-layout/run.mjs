@@ -14,6 +14,7 @@ const EXPECTED = {
   '/ratio-narrow': [/ at 820x1180: .*narrower than its place/, / at 1180x820: .*narrower than its place/],
   '/only-1366': [/ at 1366x1024: .*(sideways|wider)/],
   '/outside': [],
+  '/only-360': [/ at 360x740: .*(sideways|wider)/],
   '/crossing': [/ at 1133x744: .*lie over each other/, / at 390x844: .*lie over each other/],
   '/sideways': [/ at 1133x744: the page scrolls sideways/, / at 390x844: the page scrolls sideways/],
   '/turned': [/ at turned-upright: .*(sideways|wider)/],
@@ -21,7 +22,7 @@ const EXPECTED = {
   '/gone': [/ at 1133x744: answered 404/],
 };
 // These may only be found where they are.
-const SILENT = { '/turned': / at \d+x\d+:/, '/only-1366': / at (?!1366)/ };
+const SILENT = { '/turned': / at \d+x\d+:/, '/only-1366': / at (?!1366)/, '/only-360': / at (?!360)/ };
 
 // Another address: nothing may arrive here.
 const arrived = [];
@@ -47,9 +48,9 @@ const server = createServer(async (request, response) => {
 });
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
 const url = `http://127.0.0.1:${server.address().port}`;
-const run = (pages) =>
+const run = (pages, also = '') =>
   new Promise((done) => {
-    execFile(process.execPath, [CHECK], { env: { ...process.env, LAYOUT_URL: url, LAYOUT_PAGES: pages } }, (error, text, wrong) =>
+    execFile(process.execPath, [CHECK], { env: { ...process.env, LAYOUT_URL: url, LAYOUT_PAGES: pages, LAYOUT_ALSO: also } }, (error, text, wrong) =>
       done({ code: error ? error.code : 0, text: text + wrong }),
     );
   });
@@ -65,8 +66,8 @@ for (const [place, wanted] of Object.entries(EXPECTED)) {
   say(good, place, text);
 }
 // Without a list the pages come from the sitemap, one of each type.
-const { code, text } = await run('');
-say(code === 0 && text.includes('2 pages, 16 looks, 0 with faults'), 'one page of each type from the sitemap', text);
+const { code, text } = await run('', '/clean /ratio-own');
+say(code === 0 && text.includes('3 pages, 24 looks, 0 with faults'), 'one page of each type from the sitemap, and the pages named beside it', text);
 say(arrived.length === 0, 'no script and no visit reaches another address', arrived.join(' '));
 server.close();
 other.close();

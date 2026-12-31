@@ -7,11 +7,13 @@ import path from 'node:path';
 
 const BASE = (process.env.LAYOUT_URL || 'http://127.0.0.1:3000').replace(/\/$/, '');
 const START = process.env.LAYOUT_START ?? '';
-const PAGES = (process.env.LAYOUT_PAGES ?? '').split(/\s+/).filter(Boolean);
+const paths = (text) => (text ?? '').split(/\s+/).filter(Boolean);
+const PAGES = paths(process.env.LAYOUT_PAGES);
+const ALSO = paths(process.env.LAYOUT_ALSO);
 const PICTURES = process.env.LAYOUT_PICTURES || 'layout-pictures';
 const WORKERS = Number(process.env.LAYOUT_WORKERS || 4);
 const PAGE_LIMIT = 90_000;
-const SIZES = [[1366, 1024], [1180, 820], [1133, 744], [1024, 768], [820, 1180], [768, 1024], [390, 844]];
+const SIZES = [[1366, 1024], [1180, 820], [1133, 744], [1024, 768], [820, 1180], [768, 1024], [390, 844], [360, 740]];
 const TURN = [[1180, 820], [820, 1180]];
 
 // The browser package is the site's own, so its version is the site's too.
@@ -135,7 +137,8 @@ const inTime = (work) => {
 
 async function main() {
   await reachable();
-  const places = PAGES.length ? PAGES : onePerType(await sitemap(`${BASE}/sitemap.xml`));
+  const listed = PAGES.length ? PAGES : onePerType(await sitemap(`${BASE}/sitemap.xml`));
+  const places = [...new Set([...listed, ...ALSO])];
   if (places.length === 0) throw new Error('There is no page to look at: the sitemap is empty.');
   mkdirSync(PICTURES, { recursive: true });
   const jobs = places.flatMap((place) => [

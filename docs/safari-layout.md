@@ -4,7 +4,7 @@ Safari works out some sizes in another way than Chrome does, so a page that is r
 
 ## What it does
 
-It takes one page of each type from the site's sitemap: `/about` is a page of its own, `/news/a` and `/news/b` are one type. Each page is opened fresh at 1366x1024, 1180x820, 1133x744, 1024x768, 820x1180, 768x1024 and 390x844, and once more at 1180x820 and then turned upright. It fails on:
+It takes one page of each type from the site's sitemap: `/about` is a page of its own, `/news/a` and `/news/b` are one type. Each page is opened fresh at 1366x1024, 1180x820, 1133x744, 1024x768, 820x1180, 768x1024, 390x844 and 360x740, and once more at 1180x820 and then turned upright. It fails on:
 
 1. a part wider than its own column, or a part with a fixed shape whose height limit makes it wider or narrower than its place, also when its parent cuts it off;
 2. two pictures or cards of the page's flow that lie over each other;
@@ -34,7 +34,7 @@ jobs:
       - uses: cuesoftinc/.github/.github/actions/safari-layout@<full commit> # safari-layout
 ```
 
-Name the action by its full commit. The `v1` tag belongs to the release guard and does not move for this check. The site needs `@playwright/test` or `playwright`. Inputs: `start` (default `npm start`), `url` (default `http://127.0.0.1:3000`) and `pages` (paths, instead of the sitemap).
+Name the action by its full commit. The `v1` tag belongs to the release guard and does not move for this check. The site needs `@playwright/test` or `playwright`. Inputs: `start` (default `npm start`), `url` (default `http://127.0.0.1:3000`) `pages` (paths, instead of the sitemap) and `also` (paths beside the sitemap). A sitemap usually leaves out the sign-in, thank-you and error pages: name them under `also`. A page that answers with an error status fails, so an error page is named only when it has an address that answers.
 
 Every picture is kept with the run for 14 days as `layout-pictures`.
 
@@ -44,4 +44,4 @@ It is WebKit on Linux, not an iPad: no touch, no on-screen keyboard. It measures
 
 ## Checks
 
-`tests/safari-layout/run.mjs` (run by CI) runs the real check on pages with one planted fault each, on a clean page full of overlaps made on purpose, on a missing page, and on a sitemap. It plants a fixed shape with a minimum height, with a margin inside a grid, cut off by its card, and narrower than its card, and one fault on the largest iPad only.
+`tests/safari-layout/run.mjs` (run by CI) runs the real check on pages with one planted fault each, on a clean page full of overlaps made on purpose, on a missing page, and on a sitemap. It plants a fixed shape with a minimum height, with a margin inside a grid, cut off by its card, and narrower than its card, and one fault on the largest iPad or the narrowest phone only.
