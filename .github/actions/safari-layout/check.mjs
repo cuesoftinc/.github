@@ -72,8 +72,12 @@ async function settle(page) {
     await document.fonts.ready;
   });
   await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+  // A movement tied to the scroll position counts as running for ever, yet stands still while nobody scrolls.
   await page.waitForFunction(
-    () => !document.getAnimations().some((one) => one.playState === 'running' && one.effect?.getComputedTiming().endTime !== Infinity),
+    () =>
+      !document
+        .getAnimations()
+        .some((one) => one.timeline === document.timeline && one.playState === 'running' && one.effect?.getComputedTiming().endTime !== Infinity),
     undefined,
     { timeout: 10_000 },
   );
